@@ -25,6 +25,7 @@ sys.path.insert(0, GEN)  # the generated runtime (`dagr`) and schema (`dagr_sche
 # module; load it under another name rather than shadow `token` for the rest of the program.
 _spec = importlib.util.spec_from_file_location("dst_token", os.path.join(GEN, "token.py"))
 tok = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = tok  # before it runs: @dataclass looks its module up (Python <= 3.12)
 _spec.loader.exec_module(tok)
 
 from dagr.runtime.dagr_reader import read_leb  # noqa: E402
