@@ -316,16 +316,17 @@ def _store_claims[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenAre
     var _pr0 = Bool(a._arr_claims[h._index()].subject)
     var _pr1 = Bool(a._arr_claims[h._index()].issuer)
     var _pr2 = Bool(a._arr_claims[h._index()].audience)
-    var _pr5 = True
+    var _pr5 = h.has_scopes()
     var _pr6 = Bool(h.custom())
     if _pr6:
         _ = _store_union_packed_json(b, a, h.custom().value())
-    ref _pa5 = a._arr_claims[h._index()].scopes
-    var _pcb5 = b.cursor
-    for _k5 in range(len(_pa5) - 1, -1, -1):
-        _ = b.store_utf8(_pa5[_k5], False)
-    _ = b.store_leb(UInt64(len(_pa5)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb5))
+    if _pr5:
+        ref _pa5 = a._arr_claims[h._index()].scopes
+        var _pcb5 = b.cursor
+        for _k5 in range(len(_pa5) - 1, -1, -1):
+            _ = b.store_utf8(_pa5[_k5], False)
+        _ = b.store_leb(UInt64(len(_pa5)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb5))
     if leb_length(UInt64(h.expires_at())) < 8:
         _ = b.store_leb(UInt64(h.expires_at()))
     else:

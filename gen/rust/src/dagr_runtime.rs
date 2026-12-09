@@ -866,47 +866,82 @@ pub enum DagrError { StaleReference, CycleWhilePackedStoring, InvalidData,
 /// value and each union value entered is one level, the root included, and a path of
 /// MAX_DEPTH levels is read. A megabyte of bytes can nest packed values half a million deep.
 pub const MAX_DEPTH: u32 = 128;
-#[cfg(not(dagr_no_std))]
-const DEPTH_KEY: (u64, usize) = (u64::MAX, usize::MAX);
-/// One level deeper in an eager restore; the depth rides in the restore's position cache,
-/// under a key no position uses. An error aborts the whole restore, so only a successful
-/// level is released (`depth_leave`).
+/// One level deeper in an eager restore. An error aborts the whole restore, so only a
+/// successful level is released (`depth_leave`).
 #[cfg(not(dagr_no_std))]
 #[inline]
-pub fn depth_enter(cache: &mut HashMap<(u64, usize), u32>) -> Result<(), DagrError> {
-    let d = cache.entry(DEPTH_KEY).or_insert(0);
-    if *d >= MAX_DEPTH { return Err(DagrError::TooDeep); }
-    *d += 1;
+pub fn depth_enter(cache: &mut RestoreCache) -> Result<(), DagrError> {
+    if cache.depth >= MAX_DEPTH { return Err(DagrError::TooDeep); }
+    cache.depth += 1;
     Ok(())
 }
 #[cfg(not(dagr_no_std))]
 #[inline]
-pub fn depth_leave(cache: &mut HashMap<(u64, usize), u32>) {
-    if let Some(d) = cache.get_mut(&DEPTH_KEY) { *d -= 1; }
-}
+pub fn depth_leave(cache: &mut RestoreCache) { cache.depth -= 1; }
 /// A raw-embedded graph is restored with a cache of its own: it continues the depth.
 #[cfg(not(dagr_no_std))]
 #[inline]
-pub fn depth_carry(from: &HashMap<(u64, usize), u32>, to: &mut HashMap<(u64, usize), u32>) {
-    if let Some(d) = from.get(&DEPTH_KEY) { to.insert(DEPTH_KEY, *d); }
-}
+pub fn depth_carry(from: &RestoreCache, to: &mut RestoreCache) { to.depth = from.depth; }
 /// An eager restore's state (spec/49 R1): the node index of every position already restored
-/// (the map, which also holds the depth), and the regular and frozen nodes reached by
-/// reference whose fields are still to restore — `(type id, position, index)`, filled by the
-/// graph's `_drain_pending`, not by nested calls, so a chain of references costs heap, not stack.
+/// (the map), the regular and frozen nodes reached by reference whose fields are still to
+/// restore — `(type id, position, index)`, filled by the graph's `_drain_pending`, not by
+/// nested calls, so a chain of references costs heap, not stack — and the depth (spec/48).
+/// The depth is a field, not an entry of the map: each node enters and leaves a level, and a
+/// queued fill saves and restarts it, so as a map entry it cost five SipHash lookups per node
+/// and doubled the restore of a flat graph (2026-12-09).
+/// The hash of a restore's identity map. Its keys are `(type id, buffer position)`, two
+/// integers, so a keyed byte-string hash (SipHash, std's default) is wasted work: it was half
+/// of a flat graph's eager restore. It also buys no protection: positions are bounded by the
+/// buffer's length N, so only ~sqrt(N) nodes can be placed to share a bucket, and probing them
+/// costs ~N, the order of reading the buffer anyway.
+///
+/// The mixer is wyhash's folded multiply (a 64x64 -> 128-bit product, halves XORed), by Wang
+/// Yi, public domain: https://github.com/wangyi-fudan/wyhash. The two constants are
+/// rapidhash's default secrets, by Nicolas De Carli, MIT licence:
+/// https://github.com/Nicoshev/rapidhash. Only this integer step is taken from them.
+#[cfg(not(dagr_no_std))]
+#[derive(Default, Clone, Copy)]
+pub struct PosHasher(u64);
+#[cfg(not(dagr_no_std))]
+impl PosHasher {
+    const S0: u64 = 0x2d35_8dcc_aa6c_78a5;
+    const S1: u64 = 0x8bb8_4b93_962e_acc9;
+    #[inline]
+    fn mix(a: u64, b: u64) -> u64 {
+        let r = (a as u128).wrapping_mul(b as u128);
+        (r as u64) ^ ((r >> 64) as u64)
+    }
+}
+#[cfg(not(dagr_no_std))]
+impl core::hash::Hasher for PosHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) { for &b in bytes { self.write_u64(b as u64); } }
+    #[inline]
+    fn write_u64(&mut self, x: u64) { self.0 = Self::mix(self.0 ^ x ^ Self::S0, Self::S1); }
+    #[inline]
+    fn write_usize(&mut self, x: usize) { self.write_u64(x as u64); }
+    #[inline]
+    fn finish(&self) -> u64 { self.0 }
+}
+#[cfg(not(dagr_no_std))]
+pub type PosMap<V> = HashMap<(u64, usize), V, core::hash::BuildHasherDefault<PosHasher>>;
+#[cfg(not(dagr_no_std))]
+pub use std::collections::hash_map::Entry as CacheEntry;
 #[cfg(not(dagr_no_std))]
 #[derive(Default)]
-pub struct RestoreCache { map: HashMap<(u64, usize), u32>, pub pending: Vec<(u64, usize, u32)> }
+pub struct RestoreCache { map: PosMap<u32>, pub pending: Vec<(u64, usize, u32)>, depth: u32 }
 #[cfg(not(dagr_no_std))]
 impl RestoreCache {
     pub fn new() -> Self { Self::default() }
     /// The depth the restore is at; a queued fill starts again at 0.
-    pub fn depth(&self) -> u32 { self.map.get(&DEPTH_KEY).copied().unwrap_or(0) }
-    pub fn set_depth(&mut self, d: u32) { self.map.insert(DEPTH_KEY, d); }
+    #[inline]
+    pub fn depth(&self) -> u32 { self.depth }
+    #[inline]
+    pub fn set_depth(&mut self, d: u32) { self.depth = d; }
 }
 #[cfg(not(dagr_no_std))]
 impl core::ops::Deref for RestoreCache {
-    type Target = HashMap<(u64, usize), u32>;
+    type Target = PosMap<u32>;
     fn deref(&self) -> &Self::Target { &self.map }
 }
 #[cfg(not(dagr_no_std))]
@@ -1532,6 +1567,9 @@ pub struct DagrBuilder {
     // Bytes that will PRECEDE the finished buffer in whatever carries it (12 §14): finish
     // padding aligns `alignment_offset + length`. Configuration — `reset` keeps it.
     alignment_offset: usize,
+    // How many times this builder was `reset`, + 1. A reference into the buffer (spec/51) carries
+    // the pass it was made in: after a `reset` its offset means nothing.
+    pass: u32,
 }
 
 fn _next_pow2(mut x: usize) -> usize {
@@ -1607,8 +1645,12 @@ impl DagrBuilder {
             reserve_field_pointer_size: rfps,
             elide_defaults: true,
             alignment_offset: 0,
+            pass: 1,
         }
     }
+
+    /// The current pass: 1 for a new builder, one more after each `reset` (spec/51).
+    #[inline] pub fn pass(&self) -> u32 { self.pass }
 
     /// The number of bytes that will PRECEDE the finished buffer in whatever carries it — a
     /// frame header, a length word (12 §14). Finish padding then makes `offset + length` a
@@ -1665,6 +1707,7 @@ impl DagrBuilder {
     /// records into one output buffer without allocating a builder per record.
     pub fn reset(&mut self) {
         self.cursor = 0;
+        self.pass = self.pass.wrapping_add(1).max(1);
         self.string_cache.clear();
         self.vtable_cache.clear();
         self.vtable_cache_wide.clear();

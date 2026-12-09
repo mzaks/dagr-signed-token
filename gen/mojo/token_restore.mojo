@@ -76,8 +76,10 @@ def _restore_claims[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TokenA
     var _oa5 = acc.scopes()
     if _oa5:
         _wa[]._arr_claims[i].scopes = _oa5.take().into_list()
+        _wa[]._arr_claims[i]._has_scopes = True
     else:
         _wa[]._arr_claims[i].scopes = List[String]()
+        _wa[]._arr_claims[i]._has_scopes = False
     check_text(_wa[]._arr_claims[i].scopes)
     var _uo6 = acc.custom()
     if _uo6:

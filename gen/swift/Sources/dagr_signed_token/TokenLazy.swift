@@ -362,9 +362,11 @@ extension Token {
                 let (_v, _vB) = try restoreLEB(from: data, at: _cur)
                 _v4 = UInt64(truncatingIfNeeded: _v); _cur += _vB
             }
-            let (_abl5, _ablB5) = try restoreLEB(from: data, at: _cur)
-            _r5 = (_cur + _ablB5) ..< (_cur + _ablB5 + _dagrPos(_abl5))
-            _cur += _ablB5 + _dagrPos(_abl5)
+            if _obs0 & 8 != 0 {
+                let (_abl5, _ablB5) = try restoreLEB(from: data, at: _cur)
+                _r5 = (_cur + _ablB5) ..< (_cur + _ablB5 + _dagrPos(_abl5))
+                _cur += _ablB5 + _dagrPos(_abl5)
+            }
             if _obs0 & 16 != 0 {
                 let (_ubl6, _ublB6) = try restoreLEB(from: data, at: _cur)
                 _v6 = _cur ..< (_cur + _ublB6)

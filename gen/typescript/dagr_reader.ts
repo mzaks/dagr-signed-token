@@ -788,6 +788,29 @@ export function readPtrTableArrayAt<T>(
   return out;
 }
 
+// ── Pointer-table arrays, one element at a time ──────────────────────────────
+// `readPtrTableArrayAt` decodes every element. A reader that wants the count, or element i,
+// reads the header and one slot: the table's slots have one width, so slot i is a
+// multiplication away. Generated as `{f}Count` / `{f}At(i)`.
+
+/** How many elements the pointer-table array at `at` has. */
+export function ptrTableCount(buf: Buf, at: number): number {
+  const [hdr, hB] = readLEB(buf, at);
+  return wireCount(buf, at + hB, Math.floor(hdr / 4), 8 * [1, 2, 4, 8][hdr % 4]!);
+}
+
+/** Where element `i` of the pointer-table array at `at` is; -1 for a nil slot or an `i`
+ *  that is not an index of the array. */
+export function ptrTableElemPos(buf: Buf, at: number, i: number, signed = false): number {
+  const [hdr, hB] = readLEB(buf, at);
+  const es = [1, 2, 4, 8][hdr % 4]!;
+  const tableBase = at + hB;
+  const count = wireCount(buf, tableBase, Math.floor(hdr / 4), 8 * es);
+  if (!(Number.isInteger(i) && i >= 0 && i < count)) return -1;
+  const ro = (signed ? _relOffsetS : _relOffsetU)(buf, tableBase + i * es, es);
+  return ro === 0 ? -1 : tableBase + count * es + ro - 1;
+}
+
 // ── Packed element-optional int/float arrays: [count-tag][nil bitset][present] ─
 // Compacted: only non-nil elements are stored. nil-bitset bit i set → element i
 // is null. Mirror _restorePackedIntOptArray / _restorePackedFloatOptArray.

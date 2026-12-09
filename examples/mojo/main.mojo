@@ -178,7 +178,7 @@ def _build_direct(exp: UInt64) raises -> DirectClaims:
         Optional[String](String("https://issuer.dagr.one")),
         Optional[String](String("dagr-api")),
         NOW, exp,
-        [String("read:profile"), String("write:posts")],
+        Optional[List[String]]([String("read:profile"), String("write:posts")]),
         Optional(_Box(custom^)))
 
 def mint_direct(alg: String, exp: UInt64) raises -> List[UInt8]:
@@ -254,7 +254,7 @@ def _store_claims_reflect[CT: AnyType](mut b: Builder[1], n: DirectClaims, ref c
     var _pr2 = Bool(n.audience)
     var _tw = _store_json_object_reflect(b, custom)   # ← reflective custom (was pool/idx)
     _ = b.store_leb(_tw)
-    ref _pa5 = n.scopes
+    ref _pa5 = n.scopes.value()                        # always given here: bit set below
     var _pcb5 = b.cursor
     for _k5 in range(len(_pa5) - 1, -1, -1):
         _ = b.store_utf8(_pa5[_k5], False)
@@ -290,7 +290,7 @@ def mint_direct_reflect(alg: String, exp: UInt64) raises -> List[UInt8]:
         Optional[String](String("https://issuer.dagr.one")),
         Optional[String](String("dagr-api")),
         NOW, exp,
-        [String("read:profile"), String("write:posts")],
+        Optional[List[String]]([String("read:profile"), String("write:posts")]),
         None)                                          # custom carried by the reflected struct
     var b = Builder[1]()
     var _off = node_offset(_store_claims_reflect(b, n, custom))
@@ -435,10 +435,10 @@ def profile() raises:
     # bare build: Claims scalars/strings/scopes only (custom=None) — isolates the recursive
     # JSON tree (_Box heap boxes + Lists) cost = t_build - t_bare.
     for _ in range(n // 10):
-        var _b = DirectClaims(Optional[String](String("user-42")), Optional[String](String("https://issuer.dagr.one")), Optional[String](String("dagr-api")), NOW, EXP, [String("read:profile"), String("write:posts")], None); sink += UInt64(_b.expires_at)
+        var _b = DirectClaims(Optional[String](String("user-42")), Optional[String](String("https://issuer.dagr.one")), Optional[String](String("dagr-api")), NOW, EXP, Optional[List[String]]([String("read:profile"), String("write:posts")]), None); sink += UInt64(_b.expires_at)
     var t5b = perf_counter_ns()
     for _ in range(n):
-        var _b = DirectClaims(Optional[String](String("user-42")), Optional[String](String("https://issuer.dagr.one")), Optional[String](String("dagr-api")), NOW, EXP, [String("read:profile"), String("write:posts")], None); sink += UInt64(_b.expires_at)
+        var _b = DirectClaims(Optional[String](String("user-42")), Optional[String](String("https://issuer.dagr.one")), Optional[String](String("dagr-api")), NOW, EXP, Optional[List[String]]([String("read:profile"), String("write:posts")]), None); sink += UInt64(_b.expires_at)
     var t_bare = Int(perf_counter_ns() - t5b) // n
 
     for _ in range(n // 10):

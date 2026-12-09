@@ -142,7 +142,7 @@ pub mod direct {
         pub audience: Option<&'a str>,
         pub issued_at: u64,
         pub expires_at: u64,
-        pub scopes: &'a [&'a str],
+        pub scopes: Option<&'a [&'a str]>,
         pub custom: Option<Json<'a>>,
     }
 
@@ -209,7 +209,7 @@ pub mod direct {
             _obs0 |= u8::from(self.subject.is_some()) << 0;
             _obs0 |= u8::from(self.issuer.is_some()) << 1;
             _obs0 |= u8::from(self.audience.is_some()) << 2;
-            _obs0 |= u8::from(!self.scopes.is_empty()) << 3;
+            _obs0 |= u8::from(self.scopes.is_some()) << 3;
             _obs0 |= u8::from(self.custom.is_some()) << 4;
             let mut _ebs0 = 0u8;
             { let _v = self.issued_at; _ebs0 |= u8::from(crate::dagr_runtime::leb_length(_v as u64) >= 8) << 0; }
@@ -219,8 +219,7 @@ pub mod direct {
                 b.store_leb((_tid << 3) | _code)?;
             }
             {
-                let _scopes_arr = &self.scopes;
-                if !_scopes_arr.is_empty() {
+                if let Some(_scopes_arr) = self.scopes {
                 let _cnt_scopes = _scopes_arr.len();
                 let _bef_scopes = b.cursor();
                 for _e in _scopes_arr.iter().rev() { b.store_blob(_e.as_bytes())?; }

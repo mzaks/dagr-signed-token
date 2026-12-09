@@ -33,6 +33,10 @@ func NewJSONPackedView(buf []byte, vp int, tag uint8, code uint8) JSONPackedView
 
 func (v JSONPackedView) Tag() JSONTag { return JSONTag(v.tag) }
 
+func (v JSONPackedView) BufferBytes() []byte { return v.buf }
+
+func (v JSONPackedView) ValuePos() int { return v.vp }
+
 func (v JSONPackedView) String() string {
 	if v.tag != 0 {
 		panic("Json.string: tag mismatch")
@@ -208,6 +212,8 @@ func NewJSONPackedArrayView(buf []byte, headersStart int, count int, nilBase int
 }
 
 func (v JSONPackedArrayView) Len() int { return v.count }
+
+func (v JSONPackedArrayView) BufferBytes() []byte { return v.buf }
 
 func (v JSONPackedArrayView) At(i int) (JSONPackedView, bool) {
 	ci := i

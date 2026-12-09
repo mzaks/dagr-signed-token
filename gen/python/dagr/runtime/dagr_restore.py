@@ -213,13 +213,35 @@ def _restore_node(graph, mv, type_name, start, seen):
     return shell
 
 
+def _absent(graph, field, node):
+    """The value of a field the buffer does not hold (spec 14 §4): a required field with a
+    default reads as that default (a node default as a fresh copy of its prefab), an optional
+    field as ``None``, and a required field with no default is an error — the buffer is not
+    valid for this schema."""
+    value = _synth_default(field, node, graph.lookup, lambda name: new_node(graph, name))
+    if value is None and field.options.is_required and getattr(field, "default", None) is None:
+        raise DagrError(f"required field {field.name!r} of {node.name} is missing")
+    return value
+
+
+def _unknown_tail(mv, index, last_known, end):
+    """A packed tag that names no field of this schema (spec 07 §7). Tags only go up, so one
+    beyond the schema's last field starts the unknown-field tail — fields a newer schema
+    added — and the rest of the block is stepped over. → the block's end. A tag in a gap of
+    the schema's own indices cannot be stepped over: its length is unknown."""
+    if index <= last_known:
+        raise DagrError("packed field tag names no field of the schema")
+    need(mv, end, 0)
+    return end
+
+
 @_level
 def _restore_regular_node(graph, mv, node, type_name, start, seen, shell):
     field_pos = restore_vtable(mv, start)
     for idx, field in indexed_items(graph, node):
         pos = field_pos[idx] if idx < len(field_pos) else None
         if pos is None:                        # absent: a required field with a default synthesizes (14 §4)
-            shell.fields[field.name] = _synth_default(field, node, graph.lookup)
+            shell.fields[field.name] = _absent(graph, field, node)
         else:
             shell.fields[field.name] = _restore_value(graph, mv, field.type, pos, seen)
     return shell
@@ -271,10 +293,12 @@ def _restore_packed_header(graph, mv, decl, pos):
     block_len, p = read_leb(mv, pos)
     end = p + block_len
     idx_fields = decl.indexed_fields()
+    last_known = max(idx_fields, default=-1)
     while p < end:
         tag, p = read_leb(mv, p)
         if (tag >> 1) not in idx_fields:
-            raise DagrError("header packed field tag out of range")
+            p = _unknown_tail(mv, tag >> 1, last_known, end)
+            break
         field = idx_fields[tag >> 1]
         shell.fields[field.name], p = _restore_packed_value(graph, mv, field.type, tag & 1, p, {})
     for field in idx_fields.values():          # absent optionals → None
@@ -308,10 +332,12 @@ def _restore_packed_block(graph, mv, node, type_name, pos, seen, shell):
     block_len, p = read_leb(mv, pos)
     end = p + block_len
     idx_fields = indexed_map(graph, node)
+    last_known = max(idx_fields, default=-1)
     while p < end:
         tag, p = read_leb(mv, p)
         if (tag >> 1) not in idx_fields:
-            raise NotImplementedError("packed field tag out of range")
+            p = _unknown_tail(mv, tag >> 1, last_known, end)
+            break
         field = idx_fields[tag >> 1]
         if field.is_raw_embedded_ref(graph.lookup):     # embedded-graph blob (spec 18)
             shell.fields[field.name], p = _restore_raw_embedded(graph, mv, field.type.inner, p, seen)
@@ -321,7 +347,7 @@ def _restore_packed_block(graph, mv, node, type_name, pos, seen, shell):
     fields = shell.fields
     for field in idx_fields.values():          # fields with no tag were absent → synth default (§8.5)
         if field.name not in fields:
-            fields[field.name] = _synth_default(field, node, graph.lookup)
+            fields[field.name] = _absent(graph, field, node)
     return shell, end
 
 
@@ -448,7 +474,15 @@ def _restore_packed_value(graph, mv, t, raw_flag, pos, seen):
     if k in _INT_WIDTH:
         if raw_flag:
             return _SCALAR[k](mv, pos), pos + _INT_WIDTH[k]
-        return read_leb(mv, pos) if k in _UNSIGNED else read_zigzag_leb(mv, pos)
+        # A LEB can hold more than the field's type (a hostile buffer, or one written for a
+        # wider type): the value is narrowed to the type's width, as every generated reader
+        # narrows it — a Python int would otherwise carry a number no other target can return.
+        bits = 8 * _INT_WIDTH[k]
+        if k in _UNSIGNED:
+            v, p = read_leb(mv, pos)
+            return v & ((1 << bits) - 1), p
+        v, p = read_zigzag_leb(mv, pos)
+        return ((v + (1 << (bits - 1))) & ((1 << bits) - 1)) - (1 << (bits - 1)), p
     if k in ("f32", "f64"):
         if raw_flag:
             return _SCALAR[k](mv, pos), pos + _SCALAR_WIDTH[k]

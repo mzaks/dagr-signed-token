@@ -117,6 +117,7 @@ pub struct ClaimsValues {
     pub issued_at: u64,
     pub expires_at: u64,
     pub scopes: Vec<String>,
+    pub(crate) _has_scopes: bool,
     pub custom: Option<_Json>,
 }
 
@@ -140,6 +141,7 @@ pub trait JsonMemberArena {
 pub trait TokenGraph: ClaimsArena + JsonMemberArena {
     fn new_claims(&self, subject: Option<&str>, issuer: Option<&str>, audience: Option<&str>, issued_at: u64, expires_at: u64, scopes: Vec<String>, custom: Option<Json<'_, Self>>) -> Claims<'_, Self> where Self: Sized {
         let _values = ClaimsValues {
+                _has_scopes: true,
                 subject: subject.map(str::to_owned),
                 issuer: issuer.map(str::to_owned),
                 audience: audience.map(str::to_owned),
@@ -157,7 +159,9 @@ pub trait TokenGraph: ClaimsArena + JsonMemberArena {
         Claims { index: index, graph: self }
     }
     fn new_claims_defaulted(&self, issued_at: u64, expires_at: u64) -> Claims<'_, Self> where Self: Sized {
-        self.new_claims(None, None, None, issued_at, expires_at, Vec::new(), None)
+        let _n = self.new_claims(None, None, None, issued_at, expires_at, Vec::new(), None);
+        _n.clear_scopes();
+        _n
     }
     fn new_json_member(&self, key: &str, value: Option<Json<'_, Self>>) -> JsonMember<'_, Self> where Self: Sized {
         let _values = JsonMemberValues {
@@ -224,10 +228,27 @@ impl<'arena, G: TokenGraph> Claims<'arena, G> {
         self.graph.arena_of_claims().borrow()[self.index as usize].scopes.clone()
     }
     pub fn set_scopes(&self, vs: Vec<String>) {
+        self.graph.arena_of_claims().borrow_mut()[self.index as usize]._has_scopes = true;
         self.graph.arena_of_claims().borrow_mut()[self.index as usize].scopes = vs;
     }
     pub fn push_scopes(&self, v: String) {
+        self.graph.arena_of_claims().borrow_mut()[self.index as usize]._has_scopes = true;
         self.graph.arena_of_claims().borrow_mut()[self.index as usize].scopes.push(v);
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_scopes(&self) -> bool {
+        let _r = self.graph.arena_of_claims().borrow();
+        _r[self.index as usize]._has_scopes || !_r[self.index as usize].scopes.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_scopes_present(&self) {
+        self.graph.arena_of_claims().borrow_mut()[self.index as usize]._has_scopes = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_scopes(&self) {
+        let mut _r = self.graph.arena_of_claims().borrow_mut();
+        _r[self.index as usize].scopes.clear();
+        _r[self.index as usize]._has_scopes = false;
     }
     pub fn custom(&self) -> Option<Json<'arena, G>> {
         let stor = {
@@ -665,7 +686,7 @@ impl<'arena, G: TokenGraph> Claims<'arena, G> {
         _obs0 |= u8::from(_pr.subject.is_some()) << 0;
         _obs0 |= u8::from(_pr.issuer.is_some()) << 1;
         _obs0 |= u8::from(_pr.audience.is_some()) << 2;
-        _obs0 |= u8::from(!_pr.scopes.is_empty()) << 3;
+        _obs0 |= u8::from(self.has_scopes()) << 3;
         _obs0 |= u8::from(self.custom().is_some()) << 4;
         let mut _ebs0 = 0u8;
         { let _v_issued_at = self.issued_at(); _ebs0 |= u8::from(crate::dagr_runtime::leb_length(_v_issued_at as u64) >= 8) << 0; }
@@ -722,7 +743,7 @@ impl<'arena, G: TokenGraph> Claims<'arena, G> {
         }
         {
             let _scopes_arr = &_pr.scopes;
-            if !_scopes_arr.is_empty() {
+            if self.has_scopes() {
                 let _cnt_scopes = _scopes_arr.len();
                 let _bef_scopes = b.cursor();
                 for _e in _scopes_arr.iter().rev() { b.store_blob(_e.as_bytes()); }
@@ -977,15 +998,19 @@ fn _restore_claims<'arena, G: TokenGraph>(
     let _depth_r = (|| -> Result<Claims<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::CLAIMS_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_claims().borrow();
         let _ = &a;
         return Ok(Claims { index: idx, graph: arena });
-    }
+        }
+    };
     let (_, _fp_leb_sz) = crate::dagr_runtime::read_leb(data, at)?;
     let _obs0 = *data.get(at + _fp_leb_sz + 0).ok_or(DagrError::InvalidData)?;
     let _ebs0 = *data.get(at + _fp_leb_sz + 1).ok_or(DagrError::InvalidData)?;
-    let _blank = ClaimsValues { subject: None, issuer: None, audience: None, issued_at: 0u64, expires_at: 0u64, scopes: vec![], custom: None };
+    let _blank = ClaimsValues { subject: None, issuer: None, audience: None, issued_at: 0u64, expires_at: 0u64, scopes: vec![], custom: None, _has_scopes: false };
     let _idx = {
         let mut _arr = arena.arena_of_claims().borrow_mut();
         let idx = _arr.len() as u32;
@@ -993,7 +1018,7 @@ fn _restore_claims<'arena, G: TokenGraph>(
         idx
     };
     let _node = Claims { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
     let mut _cur = at + _fp_leb_sz + 2;
     let _subject_val = if _obs0 & 1 != 0 {
         let (_sv_subject, _slb_subject) = crate::dagr_runtime::read_leb(data, _cur)?;
@@ -1117,6 +1142,7 @@ fn _restore_claims<'arena, G: TokenGraph>(
     _node.set_issued_at(_issued_at_val);
     _node.set_expires_at(_expires_at_val);
     _node.set_scopes(_scopes_val);
+    if !(_obs0 & 8 != 0) { _node.clear_scopes(); }
     _node.set_custom(_custom_val);
     Ok(_node)
     })();
@@ -1132,11 +1158,15 @@ fn _restore_json_member<'arena, G: TokenGraph>(
     let _depth_r = (|| -> Result<JsonMember<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::JSONMEMBER_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_json_member().borrow();
         let _ = &a;
         return Ok(JsonMember { index: idx, graph: arena });
-    }
+        }
+    };
     let (_, _fp_leb_sz) = crate::dagr_runtime::read_leb(data, at)?;
     let _obs0 = *data.get(at + _fp_leb_sz + 0).ok_or(DagrError::InvalidData)?;
     let _blank = JsonMemberValues { key: None, value: None };
@@ -1147,7 +1177,7 @@ fn _restore_json_member<'arena, G: TokenGraph>(
         idx
     };
     let _node = JsonMember { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
     let mut _cur = at + _fp_leb_sz + 1;
     let _key_val = if _cur < data.len() {
         let (_sv_key, _slb_key) = crate::dagr_runtime::read_leb(data, _cur)?;

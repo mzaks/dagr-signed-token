@@ -404,6 +404,36 @@ def java_name_collisions(node_types, header=None):
     return msgs
 
 
+def typescript_name_collisions(node_types):
+    """Messages for a field that spells a member the TypeScript lazy reader derives.
+
+    Beside the getter of a node array `f`, a regular or frozen node's accessor has `{f}Count`
+    and `{f}At(i)` (dagr/codegen/typescript/lazy.py, `_ref_array_indexed`). A field of the same
+    node with one of those names would be a second member of that name, which TypeScript
+    rejects, so it is rejected here (spec/23 §6: reject, never rename and never leave the
+    member out). The check does not look at the node's layout: a node that is packed today
+    has no such members, but its layout is a writer's choice that can change.
+
+    Keep it in step with the generator when it derives another member from a field name."""
+    from dagr.dsl import Node
+    by_name = {nt.name: nt for nt in node_types}
+    msgs: list[str] = []
+    for nt in node_types:
+        if not isinstance(nt, Node):
+            continue
+        fields = {f.name for f in nt.fields}
+        for f in nt.fields:
+            if f.type.kind not in ("array", "arrayWithOptionals") or f.type.inner.kind != "ref":
+                continue
+            if not isinstance(by_name.get(f.type.inner.inner), Node):
+                continue
+            for derived in (f"{f.name}Count", f"{f.name}At"):
+                if derived in fields:
+                    msgs.append(f"[typescript] field {nt.name}.{derived} is the name of the member "
+                                f"generated for the node array {nt.name}.{f.name} — rename one of them")
+    return msgs
+
+
 def go_name_collisions(node_types):
     """Messages for two schema names that land on ONE top-level Go identifier.
 
@@ -449,6 +479,9 @@ def go_name_collisions(node_types):
             for label, vt in nt.types:
                 L = go_label(label)
                 origin = f"union label {nt.name}.{label}"
+                if L in _GO_VIEW_METHODS:                    # the getter would redeclare one
+                    msgs.append(f"[go] union label {nt.name}.{label} exports as {L!r}, a method "
+                                f"of every union view — rename the label")
                 emit(ty + L, origin)                         # constructor
                 emit(f"{ty}Tag{L}", origin)                  # tag constant
                 if vt.kind in ("array", "arrayWithOptionals"):
@@ -479,6 +512,10 @@ def go_name_collisions(node_types):
                     msgs.append(f"[go] field {nt.name}.{f.name} exports as {g!r}, a method every "
                                 f"generated handle has — rename the field")
     return msgs
+
+
+# Methods of every Go union view besides the variant getters (go/core.py).
+_GO_VIEW_METHODS = frozenset({"Tag", "BufferBytes", "ValuePos"})
 
 
 def _GO_HANDLE_METHODS() -> frozenset[str]:

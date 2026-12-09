@@ -103,7 +103,7 @@ func storeUnionArrJSON(l JSONList, b *dagr.Builder, opt bool) int {
 }
 
 func storeClaims(n Claims, b *dagr.Builder) dagr.NodeStoreRef {
-	if d, ok := b.StructLookup[n.key()]; ok {
+	if d, ok := b.Stored(n.key()); ok {
 		return dagr.NodeStoreRef{Off: d}
 	}
 	before := b.Cursor()
@@ -165,12 +165,12 @@ func storeClaims(n Claims, b *dagr.Builder) dagr.NodeStoreRef {
 	b.StoreBytes([]byte{byte(nbits >> 0)})
 	b.StoreLEB(uint64(b.Cursor() - before))
 	o := b.Cursor()
-	b.StructLookup[n.key()] = o
+	b.SetStored(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }
 
 func storeJSONMember(n JSONMember, b *dagr.Builder) dagr.NodeStoreRef {
-	if d, ok := b.StructLookup[n.key()]; ok {
+	if d, ok := b.Stored(n.key()); ok {
 		return dagr.NodeStoreRef{Off: d}
 	}
 	before := b.Cursor()
@@ -187,7 +187,7 @@ func storeJSONMember(n JSONMember, b *dagr.Builder) dagr.NodeStoreRef {
 	b.StoreBytes([]byte{byte(nbits >> 0)})
 	b.StoreLEB(uint64(b.Cursor() - before))
 	o := b.Cursor()
-	b.StructLookup[n.key()] = o
+	b.SetStored(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }
 

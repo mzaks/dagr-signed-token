@@ -35,6 +35,10 @@ func NewJSONPackedView(buf []byte, vp int, tag uint8, code uint8) JSONPackedView
 
 func (v JSONPackedView) Tag() JSONTag { return JSONTag(v.tag) }
 
+func (v JSONPackedView) BufferBytes() []byte { return v.buf }
+
+func (v JSONPackedView) ValuePos() int { return v.vp }
+
 func (v JSONPackedView) String() string {
 	if v.tag != 0 {
 		panic("Json.string: tag mismatch")
@@ -210,6 +214,8 @@ func NewJSONPackedArrayView(buf []byte, headersStart int, count int, nilBase int
 }
 
 func (v JSONPackedArrayView) Len() int { return v.count }
+
+func (v JSONPackedArrayView) BufferBytes() []byte { return v.buf }
 
 func (v JSONPackedArrayView) At(i int) (JSONPackedView, bool) {
 	ci := i
@@ -910,7 +916,7 @@ func matJSONPacked(v JSONPackedView, d int) JSONValue {
 		{
 			cnt := v.ObjectLen()
 			it := v.ObjectIter()
-			dagr.CheckCount(cnt, 8*len(v.buf))
+			dagr.CheckCount(cnt, 8*len(v.BufferBytes()))
 			s := make([]JSONMember, cnt)
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
@@ -1002,7 +1008,7 @@ func PutUnionJSONPacked(u JSONValue, b *dagr.Builder, buf []byte, i int) ([]byte
 
 func matJSONArrayPacked(v JSONPackedArrayView, d int) JSONList {
 	cnt := v.Len()
-	dagr.CheckCount(cnt, 8*len(v.buf)) // no Open in front (spec/46 §42)
+	dagr.CheckCount(cnt, 8*len(v.BufferBytes())) // no Open in front (spec/46 §42)
 	l := make(JSONList, cnt)
 	it := v.Iter()
 	for i := 0; i < cnt; i++ {

@@ -18,6 +18,7 @@ public enum Token {
         public var issuedAt: UInt64
         public var expiresAt: UInt64
         public var scopes: [String] = []
+        public var _hasScopes: Bool = true
         var custom: _Json? = nil
     }
 
@@ -82,7 +83,7 @@ public enum Token {
         }
         public var scopes: [String] {
             get { __graph.arenaOfClaims[__index].scopes }
-            nonmutating set { __graph.arenaOfClaims[__index].scopes = newValue }
+            nonmutating set { __graph.arenaOfClaims[__index]._hasScopes = true; __graph.arenaOfClaims[__index].scopes = newValue }
         }
         public var custom: Json<Arena>? {
             get {
@@ -111,6 +112,10 @@ public enum Token {
                 }
             }
         }
+        /// Whether `scopes` is present. An absent array reads as `[]`, like an empty one.
+        public var hasScopes: Bool { __graph.arenaOfClaims[__index]._hasScopes || !__graph.arenaOfClaims[__index].scopes.isEmpty }
+        /// Makes `scopes` absent (assigning an array, an empty one included, makes it present).
+        public func clearScopes() { __graph.arenaOfClaims[__index].scopes = []; __graph.arenaOfClaims[__index]._hasScopes = false }
     }
 
     public struct JsonMember<Arena: JsonMemberGraph> {
@@ -241,7 +246,9 @@ extension Token.Arena {
     func _adopt<S: Token.ClaimsGraph>(_ src: Token.Claims<S>, _ _seen: inout Set<UInt64>) throws -> Token.Claims<Token.Arena<Brand>> {
         guard _seen.insert((UInt64(0) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(0) << 48) | UInt64(src._index)) }
-        return newClaims(subject: src.subject, issuer: src.issuer, audience: src.audience, issuedAt: src.issuedAt, expiresAt: src.expiresAt, scopes: src.scopes, custom: try src.custom.map { try _adopt($0, &_seen) })
+        let _n = newClaims(subject: src.subject, issuer: src.issuer, audience: src.audience, issuedAt: src.issuedAt, expiresAt: src.expiresAt, scopes: src.scopes, custom: try src.custom.map { try _adopt($0, &_seen) })
+        if !src.hasScopes { _n.clearScopes() }
+        return _n
     }
 }
 
@@ -727,7 +734,9 @@ extension Token.Claims: ArenaGraphStorable {
             let _r_custom = try _uv_custom.applyPacked(builder: builder)
             _ = try builder.storeAsLEB(value: (_uv_custom.typeId << 3) | UInt64(_r_custom.unionCode))
         }
-        _ = try self.scopes.storePacked(with: builder)
+        if self.hasScopes {
+            _ = try self.scopes.storePacked(with: builder)
+        }
         let _expiresAtPackedResult = try self.expiresAt.storePacked(with: builder)
         let _issuedAtPackedResult = try self.issuedAt.storePacked(with: builder)
         _ = try self.audience?.storePacked(with: builder)
@@ -741,7 +750,7 @@ extension Token.Claims: ArenaGraphStorable {
         if self.subject != nil { _nilByte |= 1 }
         if self.issuer != nil { _nilByte |= 2 }
         if self.audience != nil { _nilByte |= 4 }
-        if !self.scopes.isEmpty { _nilByte |= 8 }
+        if self.hasScopes { _nilByte |= 8 }
         if self.custom != nil { _nilByte |= 16 }
         _ = try builder.store(number: _nilByte)
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
@@ -893,6 +902,7 @@ extension Token.Arena {
         cache[start] = idx
         arenaOfClaims.append(Token.ClaimsValues(issuedAt: 0, expiresAt: 0))
         var values = Token.ClaimsValues(issuedAt: 0, expiresAt: 0)
+        values._hasScopes = false
         let (_, _blB) = try restoreLEB(from: data, at: start)
         var _cur = start + _blB
         let _obs0 = _cur + 0 < data.count ? data[_cur + 0] : UInt8(0)
@@ -926,11 +936,13 @@ extension Token.Arena {
             let (_lv_expiresAt, _lb_expiresAt) = try restoreLEB(from: data, at: _cur)
             values.expiresAt = UInt64(_lv_expiresAt); _cur += _lb_expiresAt
         }
-        let (_bbl_scopes, _bblB_scopes) = try restoreLEB(from: data, at: _cur)
-        let _bend_scopes = _cur + _bblB_scopes + Int(_bbl_scopes)
-        _cur += _bblB_scopes
-        values.scopes = try _restorePackedComplexArray(from: data, at: _cur, { try _dagrStrictUTF8($0) })
-        _cur = _bend_scopes
+        if _obs0 & 8 != 0 {
+            let (_bbl_scopes, _bblB_scopes) = try restoreLEB(from: data, at: _cur)
+            let _bend_scopes = _cur + _bblB_scopes + Int(_bbl_scopes)
+            _cur += _bblB_scopes
+            values._hasScopes = true; values.scopes = try _restorePackedComplexArray(from: data, at: _cur, { try _dagrStrictUTF8($0) })
+            _cur = _bend_scopes
+        }
         if _obs0 & 16 != 0 {
             let (_hdr_custom, _hdrB_custom) = try restoreLEB(from: data, at: _cur)
             let _tid_custom = _hdr_custom >> 3
@@ -1441,6 +1453,7 @@ extension Token {
             public var issuedAt: UInt64
             public var expiresAt: UInt64
             public var scopes: [String]
+            public var hasScopes: Bool = true
             public var custom: Json?
             public init(subject: String? = nil, issuer: String? = nil, audience: String? = nil, issuedAt: UInt64, expiresAt: UInt64, scopes: [String] = [], custom: Json? = nil) {
                 self.subject = subject
@@ -1461,7 +1474,9 @@ extension Token {
             let _r_custom = try _uv_custom.applyPacked(builder: builder)
             _ = try builder.storeAsLEB(value: (_uv_custom.typeId << 3) | UInt64(_r_custom.unionCode))
         }
-        _ = try self.scopes.storePacked(with: builder)
+        if self.hasScopes {
+            _ = try self.scopes.storePacked(with: builder)
+        }
         let _expiresAtPackedResult = try self.expiresAt.storePacked(with: builder)
         let _issuedAtPackedResult = try self.issuedAt.storePacked(with: builder)
         _ = try self.audience?.storePacked(with: builder)
@@ -1475,7 +1490,7 @@ extension Token {
         if self.subject != nil { _nilByte |= 1 }
         if self.issuer != nil { _nilByte |= 2 }
         if self.audience != nil { _nilByte |= 4 }
-        if !self.scopes.isEmpty { _nilByte |= 8 }
+        if self.hasScopes { _nilByte |= 8 }
         if self.custom != nil { _nilByte |= 16 }
         _ = try builder.store(number: _nilByte)
                 _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)

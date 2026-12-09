@@ -83,8 +83,8 @@ Dagr CLI from PyPI; the `run_*.sh` scripts auto-detect it: if `dagr` is on your 
 regenerate `gen/` first, otherwise they use what's committed.
 
 ```bash
-pip install 'dagr-cli>=2026.11.8'   # or: uv tool install dagr-cli
-dagr build        # reads schema.py, re-emits gen/{swift,rust,typescript,mojo,odin}/
+pip install 'dagr-cli>=2026.12.0'   # or: uv tool install dagr-cli
+dagr build        # reads schema.py, re-emits gen/<language>/ for all ten languages
 ```
 
 ## Run one language

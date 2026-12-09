@@ -117,6 +117,7 @@ struct ClaimsValues(Copyable, Movable):
     var expires_at: UInt64
     var scopes: List[String]
     var custom: Optional[UInt64]
+    var _has_scopes: Bool
 
 @fieldwise_init
 struct JsonMemberValues(Copyable, Movable):
@@ -172,6 +173,7 @@ struct Claims[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writa
     def scopes(self) -> List[String]:
         return self._a[]._arr_claims[self._i()].scopes.copy()
     def set_scopes(self, var v: List[String]):
+        self._mut()[]._arr_claims[self._i()]._has_scopes = True
         self._mut()[]._arr_claims[self._i()].scopes = v^
     def custom(self) -> Optional[Json[Self.o]]:
         var v = self._a[]._arr_claims[self._i()].custom
@@ -180,6 +182,11 @@ struct Claims[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writa
         return Json[Self.o](self._a, Int(v.value()))
     def set_custom(self, v: Json[Self.o]):
         self._mut()[]._arr_claims[self._i()].custom = Optional(UInt64(v._uidx))
+    def has_scopes(self) -> Bool:
+        return self._a[]._arr_claims[self._i()]._has_scopes or len(self._a[]._arr_claims[self._i()].scopes) > 0
+    def clear_scopes(self):
+        self._mut()[]._arr_claims[self._i()].scopes.clear()
+        self._mut()[]._arr_claims[self._i()]._has_scopes = False
     def write_to[W: Writer](self, mut writer: W):
         var seen = Set[NodeKey]()
         self._repr_cyc(writer, seen)
@@ -594,7 +601,7 @@ struct TokenArena(Movable):
     def new_claims[o: Origin[mut=False], //](ref [o] self, var subject: String = String(""), var issuer: String = String(""), var audience: String = String(""), var issued_at: UInt64 = UInt64(0), var expires_at: UInt64 = UInt64(0)) -> Claims[o]:
         var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
         var idx = len(self._arr_claims)
-        up[]._arr_claims.append(ClaimsValues(subject=Optional(subject^), issuer=Optional(issuer^), audience=Optional(audience^), issued_at=issued_at, expires_at=expires_at, scopes=List[String](), custom=None))
+        up[]._arr_claims.append(ClaimsValues(subject=Optional(subject^), issuer=Optional(issuer^), audience=Optional(audience^), issued_at=issued_at, expires_at=expires_at, scopes=List[String](), custom=None, _has_scopes=False))
         return Claims[o](Pointer(to=self), _pack(0, idx))
     def new_json_member[o: Origin[mut=False], //](ref [o] self, var key: String = String("")) -> JsonMember[o]:
         var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))

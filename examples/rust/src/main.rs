@@ -85,7 +85,7 @@ fn build_direct(exp: u64) -> dagr_signed_token::token::direct::Claims<'static> {
         audience: Some("dagr-api"),
         issued_at: NOW,
         expires_at: exp,
-        scopes: &["read:profile", "write:posts"],
+        scopes: Some(&["read:profile", "write:posts"]),
         custom: Some(custom),
     }
 }

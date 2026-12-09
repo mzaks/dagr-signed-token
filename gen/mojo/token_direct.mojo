@@ -54,9 +54,9 @@ struct DirectClaims(Movable):
     var audience: Optional[String]
     var issued_at: UInt64
     var expires_at: UInt64
-    var scopes: List[String]
+    var scopes: Optional[List[String]]
     var custom: Optional[_Box[DirectJson]]
-    def __init__(out self, var subject: Optional[String], var issuer: Optional[String], var audience: Optional[String], var issued_at: UInt64, var expires_at: UInt64, var scopes: List[String], var custom: Optional[_Box[DirectJson]]):
+    def __init__(out self, var subject: Optional[String], var issuer: Optional[String], var audience: Optional[String], var issued_at: UInt64, var expires_at: UInt64, var scopes: Optional[List[String]], var custom: Optional[_Box[DirectJson]]):
         self.subject = subject^
         self.issuer = issuer^
         self.audience = audience^
@@ -119,16 +119,17 @@ def _store_claims_d(mut b: Builder[_VT_MAX], n: DirectClaims) raises -> NodeStor
     var _pr0 = Bool(n.subject)
     var _pr1 = Bool(n.issuer)
     var _pr2 = Bool(n.audience)
-    var _pr5 = True
+    var _pr5 = Bool(n.scopes)
     var _pr6 = Bool(n.custom)
     if _pr6:
         _ = _store_union_packed_json_d(b, n.custom.value()[])
-    ref _pa5 = n.scopes
-    var _pcb5 = b.cursor
-    for _k5 in range(len(_pa5) - 1, -1, -1):
-        _ = b.store_utf8(_pa5[_k5], False)
-    _ = b.store_leb(UInt64(len(_pa5)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb5))
+    if _pr5:
+        ref _pa5 = n.scopes.value()
+        var _pcb5 = b.cursor
+        for _k5 in range(len(_pa5) - 1, -1, -1):
+            _ = b.store_utf8(_pa5[_k5], False)
+        _ = b.store_leb(UInt64(len(_pa5)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb5))
     if leb_length(UInt64(n.expires_at)) < 8:
         _ = b.store_leb(UInt64(n.expires_at))
     else:
