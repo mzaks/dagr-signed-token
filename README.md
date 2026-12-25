@@ -71,7 +71,9 @@ through `JAVA_HOME`, the `PATH`, or Homebrew's `openjdk`), and `python3`.
 
 Rust, Swift, TypeScript, Mojo and Odin build, cross-verify and benchmark on **both macOS-arm64
 and Linux-x86_64**. Go, C++, C, Java and pure Python were added later and are cross-verified on
-macOS-arm64 so far; they use only their standard libraries and the generated code. The two platform-specific
+macOS-arm64 so far; they use only their standard libraries and the generated code. With Mojo 1.3 the
+Mojo example was checked again on Ubuntu 24.04, x86-64 (emulated, without SHA-NI) and arm64: the same
+207 bytes. The two platform-specific
 pieces are handled in-tree and stay dependency-free: Swift's HMAC is CommonCrypto on macOS and
 hand-rolled where CommonCrypto does not exist, and Mojo's SHA-256 core is chosen at comptime
 (ARMv8 crypto / x86-64 SHA-NI / portable scalar).
@@ -156,7 +158,7 @@ Verification:
 ## Benchmarks
 
 ```bash
-./run_bench.sh      # builds each language optimized → 50k-rep mint/verify → table
+./run_bench.sh      # builds each language optimized → 50k-rep mint/verify, median of 5 runs → table
 ```
 
 Each language mints + verifies in-process (warm-up + 50k reps, correctness-gated).
@@ -178,31 +180,31 @@ crypto-matched); Swift Dagr uses **CommonCrypto** on macOS and a hand-rolled
 SHA-256/HMAC where CommonCrypto is absent (Linux), which costs it ~1.2 µs/op. **Mojo** shows two arena-free build
 strategies: **`reflect`** —
 serialize straight from a live value struct via comptime reflection, no intermediate tree —
-and **`tree`** — a `DirectJson` value tree. Representative run (Apple Silicon, generated with
-dagr-cli 2026.11.8; ns/op — ratios, not absolutes):
+and **`tree`** — a `DirectJson` value tree. Medians of 5 runs, after one that is
+discarded (Apple M4 Max, dagr-cli 2026.12.1, Mojo 1.3.0; ns/op — ratios, not absolutes):
 
 | lang | impl | mint (ns) | verify (ns) | size (B) |
 |---|---|--:|--:|--:|
-| rust | dagr | 402 | **206** | **207** |
-| rust | jwt (`jsonwebtoken`) | 924 | 1532 | 395 |
-| rust | cwt (`coset`) | 1423 | 2066 | **200** |
-| swift | dagr | 3159 | **717** | 207 |
-| swift | jwt (`JWTKit`) | 24486 | 30391 | 368 |
-| ts | dagr | 3233 | 1815 | 207 |
-| ts | jwt (`jsonwebtoken`) | 1800 | 2316 | 395 |
-| python | dagr (`ctypes`→Rust) | 5164 | 2868 | 207 |
-| python | jwt (`PyJWT`) | 6035 | 7963 | 365 |
-| python | cwt (`pycose`) | 24244 | 11547 | **200** |
-| mojo | dagr (reflect) | 970 | 378 | 207 |
-| mojo | dagr (tree) | 1388 | 378 | 207 |
-| odin | dagr | 751 | 295 | 207 |
-| go | dagr | 858 | 684 | 207 |
-| cpp | dagr (arena) | 1028 | 308 | 207 |
-| c | dagr (arena) | 1059 | 338 | 207 |
-| java | dagr (arena) | 1304 | 488 | 207 |
-| python | dagr (pure Python) | 48762 | 38037 | 207 |
+| rust | dagr | 373 | **187** | **207** |
+| rust | jwt (`jsonwebtoken`) | 868 | 1424 | 395 |
+| rust | cwt (`coset`) | 1392 | 2016 | **200** |
+| swift | dagr | 2910 | **734** | 207 |
+| swift | jwt (`JWTKit`) | 23746 | 29346 | 368 |
+| ts | dagr | 3093 | 1749 | 207 |
+| ts | jwt (`jsonwebtoken`) | 1743 | 2234 | 395 |
+| python | dagr (`ctypes`→Rust) | 4930 | 2854 | 207 |
+| python | jwt (`PyJWT`) | 5979 | 7609 | 365 |
+| python | cwt (`pycose`) | 22998 | 11053 | **200** |
+| mojo | dagr (reflect) | 810 | 285 | 207 |
+| mojo | dagr (tree) | 987 | 285 | 207 |
+| odin | dagr | 707 | 284 | 207 |
+| go | dagr | 855 | 684 | 207 |
+| cpp | dagr (arena) | 991 | 311 | 207 |
+| c | dagr (arena) | 935 | 312 | 207 |
+| java | dagr (arena) | 1212 | 458 | 207 |
+| python | dagr (pure Python) | 44086 | 37246 | 207 |
 
-**The last five rows** were added with dagr-cli 2026.11.8 and bench Dagr only; no JWT baseline
+**The last five rows** bench Dagr only; no JWT baseline
 yet. What they measure, and what their verify time is made of:
 - **Go** mints with the direct builder. Its verify is ~245 ns of HMAC (Go's standard library)
   plus ~320 ns for the **validating open**, which walks the whole token once (bounds, depth,
@@ -228,8 +230,8 @@ Two takeaways:
   both; it is *not* where Dagr beats CWT.
 - **Speed is where Dagr wins.** The `rust cwt` row is a **tuned native** stack — `coset`
   (RustCrypto COSE) + `ciborium` + **`ring`**, the *same* HMAC crate as the Dagr row — so it is
-  a fair format-vs-format efficiency test at matched crypto. Dagr mints **~3.5× faster** (402 vs
-  1423 ns) and verifies **~10× faster** (206 vs 2066 ns). The verify gap is the real story:
+  a fair format-vs-format efficiency test at matched crypto. Dagr mints **~3.7× faster** (373 vs
+  1392 ns) and verifies **~11× faster** (187 vs 2016 ns). The verify gap is the real story:
   Dagr's **verify-before-parse + zero-alloc lazy read** touches only `algorithm`/`signature`/
   `exp`/`aud`, while the COSE path parses the whole envelope and CBOR-decodes the entire claims
   map into an owned tree before it can check anything. A hand-rolled partial CBOR scan would
@@ -246,7 +248,7 @@ header — an algorithm identifier bound *into* the MAC (this token pins HS256 b
 The same harness on **Linux x86-64** (Ryzen AI 9 HX 370, Node 25, Swift 6.3) — a different
 machine *and* different per-language crypto, so read it against itself, not against the table
 above. It was measured with the earlier generated code, before Go, C++, C, Java and pure Python
-joined, and has not been re-run since:
+joined, and has not been re-run since (Mojo was 1.0 then):
 
 | lang | impl | mint (ns) | verify (ns) | size (B) |
 |---|---|--:|--:|--:|
@@ -264,7 +266,7 @@ joined, and has not been re-run since:
 | mojo | dagr (tree) | 828 | 447 | 207 |
 | odin | dagr | 928 | 310 | 207 |
 
-Unlike the table above, these are **medians of repeated runs** — 5 for the compiled targets,
+These too are **medians of repeated runs** — 5 for the compiled targets,
 3 for the slower Swift/TS/Python ones. That is worth doing because on this box `mint` is the
 noisy half: Odin ranged 820–1120 ns and Rust Dagr 493–536 ns across runs, while every `verify`
 held to ~2 % (Rust Dagr 281–289 ns). A single mint sample is the least trustworthy number in
@@ -275,42 +277,42 @@ Sizes are identical, as they must be — the `cwt` rows included, at **200 B** o
 (CBOR encoding is deterministic). Those rows now carry Linux **speeds** as well, where they
 previously read `—`: the CWT result **survives the platform change but narrows**. Against the
 tuned native `coset` + `ciborium` + `ring` stack at matched crypto, Dagr mints **~2× faster**
-(514 vs 1041 ns; it is ~3.5× on Apple Silicon) and verifies **~8× faster** (283 vs 2327 ns;
-was ~10×). The narrowing is on COSE's side of the ledger — `coset` mints *faster* here than on
-the M-series box (1041 vs 1423 ns) while Dagr's mint is a touch slower — so the ratio moved
+(514 vs 1041 ns; it is ~3.7× on Apple Silicon) and verifies **~8× faster** (283 vs 2327 ns;
+~11× there). The narrowing is on COSE's side of the ledger — `coset` mints *faster* here than on
+the M-series box (1041 vs 1392 ns) while Dagr's mint is a touch slower — so the ratio moved
 without the shape changing: near-parity on size, a large multiple on verify, because
 verify-before-parse still beats CBOR-decoding the whole claims map before anything can be
 checked. One ordering holds on both machines and is easy to miss: `coset`'s CWT verify is
 *slower* than `jsonwebtoken`'s JSON verify (2327 vs 1619 ns here). Against JWT, CBOR buys
-**size**, not speed. The `python cwt` row tracks its macOS figures closely (24.7 vs 23.2 µs
+**size**, not speed. The `python cwt` row tracks its macOS figures closely (24.7 vs 23.0 µs
 mint, 10.5 vs 11.1 µs verify), which is the expected result for a reference library whose cost
 is a Python object per COSE element — platform barely enters into it.
 
 Two rows move for platform reasons rather than format reasons: **Swift** verify is the
 hand-rolled HMAC standing in for CommonCrypto (its SHA-256 compression is ~240 ns/block against
-CommonCrypto's asm), and **Mojo** verify (378 → 447 ns) is SHA-NI in place of the ARMv8 crypto
+CommonCrypto's asm), and **Mojo** verify (285 → 447 ns) is SHA-NI in place of the ARMv8 crypto
 extensions. **TS** mint is ~2.6× slower on this box — a Node/JIT difference, not a codec change.
 
 **What it shows** — the token is **207 B vs a classic JWT's 395 B (~48 % smaller)** in
 every language (schema-driven: field names never hit the wire, no base64 33 % inflation;
 even against JWTKit's leaner 368 B, Dagr is 44 % smaller). That win is against *JSON*; against
 the *binary* peer **CWT/COSE the size is ~parity** (200 vs 207 B), and Dagr's edge moves to
-*speed* — vs a tuned native COSE stack (`coset`+`ring`) it mints ~2–3× and verifies ~8–10×
+*speed* — vs a tuned native COSE stack (`coset`+`ring`) it mints ~2–4× and verifies ~8–11×
 faster at matched crypto (both machines; see the CWT note under the first table), plus
 byte-identity and typed reads. On *speed*, the compiled targets' standout
 is **verify** — verify-before-parse + zero-alloc lazy read vs base64-decode + full
-deserialize. **Rust verifies ~7× faster** than `jsonwebtoken` (206 vs 1532 ns, crypto
-matched); **Swift ~42×** faster than JWTKit (717 vs 30 391 ns — see the decomposition below for
-where JWTKit's 30 µs goes); **Python (ctypes→Rust) ~2.8×** faster than PyJWT (2868 vs 7963 ns);
-**Mojo, Odin, C++ and C** verify in ~300–380 ns. That's the hot path for a token you mint once
+deserialize. **Rust verifies ~7.6× faster** than `jsonwebtoken` (187 vs 1424 ns, crypto
+matched); **Swift ~40×** faster than JWTKit (734 vs 29 346 ns — see the decomposition below for
+where JWTKit's ~30 µs goes); **Python (ctypes→Rust) ~2.7×** faster than PyJWT (2854 vs 7609 ns);
+**Mojo, Odin, C++ and C** verify in ~280–310 ns. That's the hot path for a token you mint once
 and check on every request. **Mint** is more mixed: Rust Dagr mints *faster* than a real JWT
-lib (402 vs 924 ns), and Python-over-Rust edges PyJWT (5164 vs 6035 ns); Mojo's reflection
-path mints in ~1 µs; Swift
-Dagr mint (~3.2 µs) still trails Rust — its **flat claims serialize in ~450 ns, but the
+lib (373 vs 868 ns), and Python-over-Rust edges PyJWT (4930 vs 5979 ns); Mojo's reflection
+path mints in ~0.8 µs; Swift
+Dagr mint (~2.9 µs) still trails Rust — its **flat claims serialize in ~450 ns, but the
 recursive-JSON `custom` claim is ~1.9 µs** (Swift value-semantics + ARC over the generic
 `Array`/`indirect enum` store — the next optimization target, see below). In Node, TS Dagr
-now verifies faster than `jsonwebtoken` (1815 vs 2316 ns), while Node's native `JSON` still
-mints faster than the TS Dagr codec (1800 vs 3233 ns). Dagr's durable wins are **size**, **cross-language byte-identity**, **type-safe lazy
+now verifies faster than `jsonwebtoken` (1749 vs 2234 ns), while Node's native `JSON` still
+mints faster than the TS Dagr codec (1743 vs 3093 ns). Dagr's durable wins are **size**, **cross-language byte-identity**, **type-safe lazy
 reads**, and **fast verify** in compiled targets.
 
 **Where JWTKit's ~30 µs goes** (the surprise: a *compiled* Swift JWT lib trailing even
@@ -379,7 +381,7 @@ hand-rolled SHA-256/HMAC elsewhere, TS = `node:crypto`, Odin = `core:crypto`), s
 reflect the platform's crypto, not only the format read. The `jwt` rows likewise aren't
 comparable *to each other* — each is a different library architecture — only each to
 its own language's `dagr` row. (Mojo went further: a streaming
-HMAC keeps the SHA state + ipad/opad on the stack (`InlineArray`) and hashes the message
+HMAC keeps the SHA state + ipad/opad on the stack (`Array`) and hashes the message
 Span in place — no per-message padding copy, no inner/outer/preimage Lists — the
 generated reader hands the gate a zero-copy `Span` subview of the buffer (not a `List`),
 the 64 round constants are `comptime` immediates rather than a per-call heap `List`, the
@@ -388,7 +390,7 @@ interleaved, and `update`/`finalize` do their byte handling with `memcpy`/`memse
 stores rather than scalar loops — plus a **lazy header gate** that stopped eagerly restoring
 the header. Together these took Mojo verify **7920 → ~360 ns** (see below).)
 
-**Why Mojo verify trails Rust's, and why that's expected.** Rust's `~206 ns` is `ring` —
+**Why Mojo verify trails Rust's, and why that's expected.** Rust's `~190 ns` is `ring` —
 world-class hand-tuned **assembly**; Odin's `~282 ns` is `core:crypto` — a tuned **stdlib**
 library. Mojo has no mature crypto library, so its SHA-256/HMAC is **hand-rolled from
 scratch**. The honest apples-to-apples: **Rust's own hand-rolled SHA-256 HMAC (the demo's

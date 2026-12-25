@@ -31,6 +31,8 @@
 #    with HMAC from Go's stdlib / examples/c/hmac_sha256.h (ARMv8 SHA instructions when
 #    available), Java with javax.crypto. Pure Python runs 5k reps (it is ~100x slower).
 #  • Numbers are wall-clock ns/op on THIS machine; treat as ratios, not absolutes.
+#  • Each language runs RUNS times (default 5) after one discarded run, and the table shows
+#    the medians: the first run after a build can be 1.5x slower than the rest.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
@@ -104,14 +106,29 @@ bench_java()   { "${JAVA[@]}"   bench; }
 bench_pypure() { "${PYPURE[@]}" bench; }                     # the pure-Python target: 5k reps
 
 LANGS=(rust swift ts python mojo odin go cpp c java pypure)
-OUT="$(mktemp)"; trap 'rm -f "$OUT"' EXIT
+RUNS="${RUNS:-5}"
+RAW="$(mktemp)"; OUT="$(mktemp)"; trap 'rm -f "$RAW" "$OUT"' EXIT
 
 echo
-echo "== [run] mint + verify (50k reps each, ns/op) =="
+echo "== [run] mint + verify (50k reps each, median of $RUNS runs, ns/op) =="
 for l in "${LANGS[@]}"; do
   printf '  %-6s …\n' "$l"
-  "bench_$l" | grep '^BENCH' >> "$OUT" || { echo "  $l FAILED"; exit 1; }
+  "bench_$l" > /dev/null || { echo "  $l FAILED"; exit 1; }
+  for _ in $(seq "$RUNS"); do
+    "bench_$l" | grep '^BENCH' >> "$RAW" || { echo "  $l FAILED"; exit 1; }
+  done
 done
+python3 - "$RAW" > "$OUT" <<'PY'
+import statistics, sys
+rows = {}
+for line in open(sys.argv[1]):
+    _, lang, impl, mint, verify, size = line.split()
+    rows.setdefault((lang, impl, size), []).append(
+        [int(x.split("=")[1]) for x in (mint, verify)])
+for (lang, impl, size), runs in rows.items():
+    mint, verify = (round(statistics.median(c)) for c in zip(*runs))
+    print("BENCH", lang, impl, f"mint={mint}", f"verify={verify}", size)
+PY
 
 echo
 awk '
