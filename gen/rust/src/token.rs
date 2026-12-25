@@ -955,7 +955,7 @@ fn _rpup_json<'arena, G: TokenGraph>(
             for _uei_3 in 0.._uacount_3 {
                 if (data.get(_ubs_3 + _uei_3/8).copied().unwrap_or(0) >> (_uei_3%8) & 1) != 0 { _av_3.push(None); continue; }
                 let _uhdr = _uhdrs_3.get(_uhi_3).copied().ok_or(DagrError::InvalidData)?; _uhi_3 += 1;
-                let _utid = (_uhdr >> 3) as u8;
+                let _utid = (_uhdr >> 3).min(255) as u8;
                 let _ucode = (_uhdr & 7) as u8;
                 let (_uitem, _unp) = _rpup_json(data, _upp_3, _utid, _ucode, arena, cache)?;
                 _upp_3 = _unp;
@@ -1066,7 +1066,7 @@ fn _restore_claims<'arena, G: TokenGraph>(
     let _custom_val = if _obs0 & 16 != 0 {
         let (_comb_custom, _comb_b_custom) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _comb_b_custom;
-        let _type_custom = (_comb_custom >> 3) as u8;
+        let _type_custom = (_comb_custom >> 3).min(255) as u8;
         let _enc_custom = (_comb_custom & 7) as u8;
         let mut _evp_custom = _cur;
         let mut _tmp_custom = Vec::with_capacity(1);
@@ -1105,7 +1105,7 @@ fn _restore_claims<'arena, G: TokenGraph>(
                 for _uei_3 in 0.._uacount_3 {
                     if (data.get(_ubs_3 + _uei_3/8).copied().unwrap_or(0) >> (_uei_3%8) & 1) != 0 { _av_3.push(None); continue; }
                     let _uhdr = _uhdrs_3.get(_uhi_3).copied().ok_or(DagrError::InvalidData)?; _uhi_3 += 1;
-                    let _utid = (_uhdr >> 3) as u8;
+                    let _utid = (_uhdr >> 3).min(255) as u8;
                     let _ucode = (_uhdr & 7) as u8;
                     let (_uitem, _unp) = _rpup_json(data, _upp_3, _utid, _ucode, arena, cache)?;
                     _upp_3 = _unp;
@@ -1189,7 +1189,7 @@ fn _restore_json_member<'arena, G: TokenGraph>(
     let _value_val = if _obs0 & 1 != 0 {
         let (_comb_value, _comb_b_value) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _comb_b_value;
-        let _type_value = (_comb_value >> 3) as u8;
+        let _type_value = (_comb_value >> 3).min(255) as u8;
         let _enc_value = (_comb_value & 7) as u8;
         let mut _evp_value = _cur;
         let mut _tmp_value = Vec::with_capacity(1);
@@ -1228,7 +1228,7 @@ fn _restore_json_member<'arena, G: TokenGraph>(
                 for _uei_3 in 0.._uacount_3 {
                     if (data.get(_ubs_3 + _uei_3/8).copied().unwrap_or(0) >> (_uei_3%8) & 1) != 0 { _av_3.push(None); continue; }
                     let _uhdr = _uhdrs_3.get(_uhi_3).copied().ok_or(DagrError::InvalidData)?; _uhi_3 += 1;
-                    let _utid = (_uhdr >> 3) as u8;
+                    let _utid = (_uhdr >> 3).min(255) as u8;
                     let _ucode = (_uhdr & 7) as u8;
                     let (_uitem, _unp) = _rpup_json(data, _upp_3, _utid, _ucode, arena, cache)?;
                     _upp_3 = _unp;

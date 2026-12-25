@@ -349,6 +349,9 @@ static inline float dagr_read_packed_union_bf16(dagr_bytes b, size_t at, unsigne
 
 /* ── Packed unions ───────────────────────────────────────────────────────────── */
 
+/** A union's type id as read: 32 bits, saturated, so that it is never cut to a variant it is not. */
+static inline uint32_t dagr_union_type_id(uint64_t id) { return id < 0xffffffffu ? (uint32_t)id : 0xffffffffu; }
+
 /** `[LEB (typeId << 3) | code]` at `at`: the payload position (SIZE_MAX: unreadable), the
  * type id and the code. */
 typedef struct dagr_pk_union_header {
@@ -361,7 +364,7 @@ static inline dagr_pk_union_header dagr_packed_union_header(dagr_bytes b, size_t
   dagr_pk_union_header h;
   const dagr_varint r = dagr_read_leb(b, at);
   h.payload = r.len != 0 ? at + r.len : SIZE_MAX;
-  h.tag = r.len != 0 ? (uint32_t)((r.value >> 3) & 0xffu) : 0;
+  h.tag = r.len != 0 ? dagr_union_type_id(r.value >> 3) : 0;
   h.code = r.len != 0 ? (uint32_t)(r.value & 7u) : 0;
   return h;
 }
@@ -516,7 +519,7 @@ static inline dagr_union_header dagr_read_union_header(dagr_bytes b, size_t pos)
   dagr_union_header h;
   const dagr_varint r = dagr_read_leb(b, pos);
   h.payload = r.len != 0 ? pos + r.len : SIZE_MAX;
-  h.tag = r.len != 0 ? (uint32_t)((r.value >> 2) & 0xffu) : 0;
+  h.tag = r.len != 0 ? dagr_union_type_id(r.value >> 2) : 0;
   return h;
 }
 

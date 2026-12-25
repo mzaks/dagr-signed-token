@@ -769,7 +769,7 @@ static inline uint64_t dagr_union_slot_of_(const dagr_union_elem *e, size_t cont
 
 /** A union ARRAY `[LEB (count << 2) | wc][type ids][nil bitset?][count slots]` over the `n`
  * elements at tmp `base`, their content already stored. `bits_per`: a type id's width (1, 2, 4,
- * or 8: a byte each). Its offset. */
+ * 8, 16 or 32, by the union's capacity). Its offset. */
 static inline size_t dagr_gw_store_union_array(dagr_graph_writer *w, size_t base, size_t n, unsigned bits_per, bool opt) {
   const size_t content_end = w->b->cursor;
   unsigned wc = 0;
@@ -781,7 +781,7 @@ static inline size_t dagr_gw_store_union_array(dagr_graph_writer *w, size_t base
   }
   const size_t es = (size_t)1 << wc;
   const size_t nb = opt ? (n + 7) / 8 : 0;
-  const size_t tb = bits_per < 8 ? (n * bits_per + 7) / 8 : n;
+  const size_t tb = bits_per < 8 ? (n * bits_per + 7) / 8 : n * (bits_per / 8);
   const size_t total = n * es + nb + tb;
   if (total != 0) {
     uint8_t *p = dagr_claim(w->b, total);
@@ -802,7 +802,7 @@ static inline size_t dagr_gw_store_union_array(dagr_graph_writer *w, size_t base
         if (bits_per < 8) {
           types[i / per] = (uint8_t)(types[i / per] | ((e.id & mask) << ((i % per) * bits_per)));
         } else {
-          types[i] = (uint8_t)e.id;
+          dagr_put_le(types + i * (bits_per / 8), e.id, bits_per / 8);
         }
       }
     }

@@ -189,7 +189,7 @@ def _ror32[n: Int](x: UInt32) -> UInt32:
     return rotate_bits_right[n](x)
 
 def _block_scalar(mut s0: _u32x4, mut s1: _u32x4, blk: Span[UInt8, _], off: Int):
-    var kk = InlineArray[UInt32, 64](uninitialized=True)     # fully overwritten by the 16 stores
+    var kk = Array[UInt32, 64](uninitialized=True)     # fully overwritten by the 16 stores
     var kp = kk.unsafe_ptr()
     kp.unsafe_offset( 0).unsafe_store[alignment=4](_K0);  kp.unsafe_offset( 4).unsafe_store[alignment=4](_K1)
     kp.unsafe_offset( 8).unsafe_store[alignment=4](_K2);  kp.unsafe_offset(12).unsafe_store[alignment=4](_K3)
@@ -200,7 +200,7 @@ def _block_scalar(mut s0: _u32x4, mut s1: _u32x4, blk: Span[UInt8, _], off: Int)
     kp.unsafe_offset(48).unsafe_store[alignment=4](_K12); kp.unsafe_offset(52).unsafe_store[alignment=4](_K13)
     kp.unsafe_offset(56).unsafe_store[alignment=4](_K14); kp.unsafe_offset(60).unsafe_store[alignment=4](_K15)
 
-    var w = InlineArray[UInt32, 64](uninitialized=True)      # W[0..15] from the block, W[16..63] expanded
+    var w = Array[UInt32, 64](uninitialized=True)      # W[0..15] from the block, W[16..63] expanded
     var wp = w.unsafe_ptr()
     var bp = blk.unsafe_ptr()
     for q in range(4):
@@ -227,10 +227,10 @@ def _block_scalar(mut s0: _u32x4, mut s1: _u32x4, blk: Span[UInt8, _], off: Int)
     s0 = s0 + _u32x4(a, b, c, d)
     s1 = s1 + _u32x4(e, f, g, h)
 
-# Streaming SHA-256: keep the partial block on the STACK (InlineArray) and feed full
+# Streaming SHA-256: keep the partial block on the STACK (Array) and feed full
 # 64-byte blocks straight from the caller's Span — no per-message heap copy, no padding
 # List. `kw` = the round-constant vectors (built once by the caller; HMAC reuses across 3
-# hashes). The digest is returned in a stack InlineArray so intermediate hashes never touch
+# hashes). The digest is returned in a stack Array so intermediate hashes never touch
 # the heap either.
 # The state lives in the SELECTED core's own register layout for the whole hash — ARM and
 # the scalar core want (A,B,C,D)/(E,F,G,H); x86's sha256rnds2 wants (F,E,B,A)/(H,G,D,C) —
@@ -250,14 +250,14 @@ def _digest_words(s0: _u32x4, s1: _u32x4) -> Tuple[_u32x4, _u32x4]:
 struct Sha256(Copyable, Movable):
     var s0: _u32x4
     var s1: _u32x4
-    var buf: InlineArray[UInt8, 64]
+    var buf: Array[UInt8, 64]
     var n: Int
     var total: UInt64
 
     def __init__(out self):
         self.s0 = _IV0
         self.s1 = _IV1
-        self.buf = InlineArray[UInt8, 64](fill=0)
+        self.buf = Array[UInt8, 64](fill=0)
         self.n = 0
         self.total = 0
 
@@ -289,7 +289,7 @@ struct Sha256(Copyable, Movable):
             unsafe_memcpy(dest=bp.unsafe_offset(self.n), src=dp.unsafe_offset(i), count=ln - i)
             self.n += ln - i
 
-    def finalize(mut self) -> InlineArray[UInt8, 32]:
+    def finalize(mut self) -> Array[UInt8, 32]:
         var bits = self.total * 8
         var bp = self.buf.unsafe_ptr()
         self.buf[self.n] = 0x80; self.n += 1
@@ -300,19 +300,19 @@ struct Sha256(Copyable, Movable):
         (bp.unsafe_offset(56)).unsafe_bitcast[UInt64]().unsafe_store[alignment=1](_bswap8(bits))  # 64-bit BE length
         _block(self.s0, self.s1, Span(self.buf), 0)
         var d = _digest_words(self.s0, self.s1)                              # -> (H0..H3, H4..H7)
-        var out = InlineArray[UInt8, 32](uninitialized=True)                 # fully overwritten by the two stores
+        var out = Array[UInt8, 32](uninitialized=True)                 # fully overwritten by the two stores
         var op = out.unsafe_ptr()
         op.unsafe_bitcast[UInt32]().unsafe_store[alignment=1](_bswap4(d[0]))                  # H0..H3 big-endian
         (op.unsafe_offset(16)).unsafe_bitcast[UInt32]().unsafe_store[alignment=1](_bswap4(d[1]))  # H4..H7
         return out^
 
 # HMAC-SHA256 (RFC 2104) → 32-byte tag. This is the "HS256" of JWT. Streaming: the ipad/
-# opad key blocks live on the STACK (InlineArray) and the message is fed directly to the
+# opad key blocks live on the STACK (Array) and the message is fed directly to the
 # hash — no inner/outer/key Lists, only the final 32-byte tag is heap-allocated.
 def hmac_sha256(key: String, msg: List[UInt8]) -> List[UInt8]:
     var kb = key.as_bytes()
-    var ipad = InlineArray[UInt8, 64](fill=0x36)     # ipad[i] = 0x36 ^ key[i] (0x36 where key runs out)
-    var opad = InlineArray[UInt8, 64](fill=0x5c)
+    var ipad = Array[UInt8, 64](fill=0x36)     # ipad[i] = 0x36 ^ key[i] (0x36 where key runs out)
+    var opad = Array[UInt8, 64](fill=0x5c)
     if len(kb) > 64:
         var d = Sha256(); d.update(kb); var dh = d.finalize()
         for i in range(32):
@@ -338,11 +338,11 @@ def hmac_sha256(key: String, msg: List[UInt8]) -> List[UInt8]:
 # hashed in place). Assumes a <=64-byte key (the demo secret). This is the verify/mint hot path.
 def hmac_sha256_preimage(key: String, root_off: Int, body: Span[UInt8, _]) -> List[UInt8]:
     var kb = key.as_bytes()
-    var ipad = InlineArray[UInt8, 64](fill=0x36)
-    var opad = InlineArray[UInt8, 64](fill=0x5c)
+    var ipad = Array[UInt8, 64](fill=0x36)
+    var opad = Array[UInt8, 64](fill=0x5c)
     for i in range(len(kb)):
         ipad[i] = 0x36 ^ kb[i]; opad[i] = 0x5c ^ kb[i]
-    var le = InlineArray[UInt8, 8](uninitialized=True)   # LE_u64(root_off): one native-LE store, no byte loop
+    var le = Array[UInt8, 8](uninitialized=True)   # LE_u64(root_off): one native-LE store, no byte loop
     le.unsafe_ptr().unsafe_bitcast[UInt64]().unsafe_store[alignment=1](UInt64(root_off))
     # ipad + opad first-blocks are independent → issue both adjacently so the OoO engine
     # overlaps their sha256h latency, then seed inner/outer from the resulting states.

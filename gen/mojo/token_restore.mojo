@@ -129,14 +129,14 @@ def _restore_json_member_ref[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] 
 
 
 def _restore_union_json_in[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TokenArena, view: JsonView[co], mut seen: _Seen) raises -> Json[ao]:
-    var _t = view.tag()
-    if _t == UInt8(0):
+    var _t = view._tag
+    if _t == UInt32(0):
         return a.new_json_string(checked_text(view.string()))
-    elif _t == UInt8(1):
+    elif _t == UInt32(1):
         return a.new_json_number(view.number())
-    elif _t == UInt8(2):
+    elif _t == UInt32(2):
         return a.new_json_bool(view.bool())
-    elif _t == UInt8(3):
+    elif _t == UInt32(3):
         var _va = view.array()
         var _l = List[Optional[Json[ao]]]()
         for _k in range(len(_va)):
@@ -145,14 +145,14 @@ def _restore_union_json_in[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a:
                 _l.append(Optional(_restore_union_json(a, _e.value(), seen)))
             else:
                 _l.append(None)
-        return a.new_json_array(_l^)
-    elif _t == UInt8(4):
+        return a.new_json_array(_l)
+    elif _t == UInt32(4):
         var _va = view.object()
         var _l = List[JsonMember[ao]]()
         for _k in range(len(_va)):
             _l.append(_restore_json_member_ref(a, _va.get(_k), seen))
-        return a.new_json_object(_l^)
-    elif _t == UInt8(5):
+        return a.new_json_object(_l)
+    elif _t == UInt32(5):
         return a.new_json_data(view.data())
     raise Error("bad union tag")
 
@@ -165,14 +165,14 @@ def _restore_union_json[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: To
 
 
 def _restore_union_json_in[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TokenArena, view: JsonArrayElem[co], mut seen: _Seen) raises -> Json[ao]:
-    var _t = view.tag()
-    if _t == UInt8(0):
+    var _t = view._tag
+    if _t == UInt32(0):
         return a.new_json_string(checked_text(view.string()))
-    elif _t == UInt8(1):
+    elif _t == UInt32(1):
         return a.new_json_number(view.number())
-    elif _t == UInt8(2):
+    elif _t == UInt32(2):
         return a.new_json_bool(view.bool())
-    elif _t == UInt8(3):
+    elif _t == UInt32(3):
         var _va = view.array()
         var _l = List[Optional[Json[ao]]]()
         for _k in range(len(_va)):
@@ -181,14 +181,14 @@ def _restore_union_json_in[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a:
                 _l.append(Optional(_restore_union_json(a, _e.value(), seen)))
             else:
                 _l.append(None)
-        return a.new_json_array(_l^)
-    elif _t == UInt8(4):
+        return a.new_json_array(_l)
+    elif _t == UInt32(4):
         var _va = view.object()
         var _l = List[JsonMember[ao]]()
         for _k in range(len(_va)):
             _l.append(_restore_json_member_ref(a, _va.get(_k), seen))
-        return a.new_json_object(_l^)
-    elif _t == UInt8(5):
+        return a.new_json_object(_l)
+    elif _t == UInt32(5):
         return a.new_json_data(view.data())
     raise Error("bad union tag")
 
@@ -201,14 +201,14 @@ def _restore_union_json[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: To
 
 
 def _restore_union_json_in[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TokenArena, view: JsonPackedView[co], mut seen: _Seen) raises -> Json[ao]:
-    var _t = view.tag()
-    if _t == UInt8(0):
+    var _t = view._tag
+    if _t == UInt32(0):
         return a.new_json_string(checked_text(view.string()))
-    elif _t == UInt8(1):
+    elif _t == UInt32(1):
         return a.new_json_number(view.number())
-    elif _t == UInt8(2):
+    elif _t == UInt32(2):
         return a.new_json_bool(view.bool())
-    elif _t == UInt8(3):
+    elif _t == UInt32(3):
         var _va = view.array()
         var _l = List[Optional[Json[ao]]]()
         for _k in range(len(_va)):
@@ -217,14 +217,14 @@ def _restore_union_json_in[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a:
                 _l.append(Optional(_restore_union_json(a, _e.value(), seen)))
             else:
                 _l.append(None)
-        return a.new_json_array(_l^)
-    elif _t == UInt8(4):
+        return a.new_json_array(_l)
+    elif _t == UInt32(4):
         var _va = view.object()
         var _l = List[JsonMember[ao]]()
         for _k in range(len(_va)):
             _l.append(_restore_json_member(a, _va.get(_k), seen))
-        return a.new_json_object(_l^)
-    elif _t == UInt8(5):
+        return a.new_json_object(_l)
+    elif _t == UInt32(5):
         return a.new_json_data(view.data())
     raise Error("bad union tag")
 

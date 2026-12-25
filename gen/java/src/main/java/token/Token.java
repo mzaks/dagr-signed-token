@@ -73,7 +73,7 @@ public final class Token {
       final long h = dagr.runtime.Reader.lebPacked(buf, at);
       if (h < 0) return new JsonPackedView(buf, dagr.runtime.Reader.NPOS, -1, 0);
       final long v = dagr.runtime.Reader.lebValue(h);
-      return new JsonPackedView(buf, at + dagr.runtime.Reader.lebLength(h), (int) ((v >>> 3) & 0xff), (int) (v & 7));
+      return new JsonPackedView(buf, at + dagr.runtime.Reader.lebLength(h), (int) Math.min(v >>> 3, Integer.MAX_VALUE), (int) (v & 7));
     }
 
     /** The value whose header has been read (a union array's element). */

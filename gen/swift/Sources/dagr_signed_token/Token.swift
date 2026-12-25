@@ -687,7 +687,7 @@ extension Token.Json: ArenaUnion {
         case .unknown(let id): return id
         }
     }
-    public var byteWidth: ByteWidth { .half }
+    public static var byteWidth: ByteWidth { .half }
     public func apply(builder: any ArenaBuilder) throws -> ArenaAppliedUnionType {
         switch self {
         case .string(let v): return .pointer(value: try v.store(with: builder), id: 0)
@@ -754,7 +754,7 @@ extension Token.Claims: ArenaGraphStorable {
         if self.custom != nil { _nilByte |= 16 }
         _ = try builder.store(number: _nilByte)
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
-        return builder.finishPackedStoring(nodeId: cycleIdentifier)
+        return builder.finishPackedStoring(nodeId: cycleIdentifier, declaredPacked: true)
     }
 }
 
@@ -785,7 +785,7 @@ extension Token.JsonMember: ArenaGraphStorable {
         if self.value != nil { _nilByte |= 1 }
         _ = try builder.store(number: _nilByte)
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
-        return builder.finishPackedStoring(nodeId: cycleIdentifier)
+        return builder.finishPackedStoring(nodeId: cycleIdentifier, declaredPacked: true)
     }
 }
 
@@ -1421,7 +1421,7 @@ extension Token {
                 case .unknown(let id): return id
                 }
             }
-            public var byteWidth: ByteWidth { .half }
+            public static var byteWidth: ByteWidth { .half }
             public func apply(builder: any ArenaBuilder) throws -> ArenaAppliedUnionType {
                 switch self {
                 case .string(let v): return .pointer(value: try v.store(with: builder), id: 0)

@@ -15,7 +15,7 @@ function _applyUnionPackedJson(u: Json<unknown>, b: Builder): { id: number; code
     case 'number': { const _raw = b.storePackedFloat64(u.value, false); return { id: 1, code: _raw ? 4 : 5 }; }
     case 'bool': { b.storeU8(u.value ? 1 : 0); return { id: 2, code: 1 }; }
     case 'array': { _storeUnionArrJsonPacked(u.value, b, true); return { id: 3, code: 6 }; }
-    case 'object': { b.storePackedNodeArray(u.value, (b, v) => _storeJsonMember(v, b), false); return { id: 4, code: 6 }; }
+    case 'object': { b.storePackedNodeArray(u.value, (b, v) => _inlineJsonMember(v, b), false); return { id: 4, code: 6 }; }
     case 'data': { b.storeData(u.value); return { id: 5, code: 6 }; }
     default: throw new Error("bad union tag " + String((u as { type: unknown }).type));
   }
@@ -74,6 +74,9 @@ function _storeUnionArrJson(arr0: (Json<unknown> | null)[], b: Builder, opt: boo
 
 function _storeClaims(n: Claims<unknown>, b: Builder): NodeStoreRef {
   const _d = b.structLookup.get(n._values); if (_d !== undefined) return { off: _d };
+  return _inlineClaims(n, b);
+}
+function _inlineClaims(n: Claims<unknown>, b: Builder): NodeStoreRef {
   const _before = b.cursor;
   const _raw: boolean[] = new Array<boolean>(2).fill(false);
   if (n.custom !== null) { _storeUnionJsonPacked(n.custom, b); }
@@ -99,6 +102,9 @@ function _storeClaims(n: Claims<unknown>, b: Builder): NodeStoreRef {
 
 function _storeJsonMember(n: JsonMember<unknown>, b: Builder): NodeStoreRef {
   const _d = b.structLookup.get(n._values); if (_d !== undefined) return { off: _d };
+  return _inlineJsonMember(n, b);
+}
+function _inlineJsonMember(n: JsonMember<unknown>, b: Builder): NodeStoreRef {
   const _before = b.cursor;
   if (n.value !== null) { _storeUnionJsonPacked(n.value, b); }
   b.storeUtf8(n.key, false);

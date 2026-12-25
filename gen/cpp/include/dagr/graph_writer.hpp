@@ -525,8 +525,8 @@ class GraphWriter {
   }
 
   /// A union ARRAY: `[LEB (count << 2) | wc][count slots][nil bitset?][type ids][…]`,
-  /// the elements' content already stored. `bits_per` is the type id's width (1, 2, 4 or
-  /// 8+: a byte each). Returns its offset.
+  /// the elements' content already stored. `bits_per` is the type id's width (1, 2, 4, 8,
+  /// 16 or 32, by the union's capacity). Returns its offset.
   std::size_t store_union_array(Span<const UnionElem> elems, unsigned bits_per, bool opt) noexcept {
     const std::size_t n = elems.size();
     const std::size_t content_end = b_.cursor();
@@ -538,7 +538,7 @@ class GraphWriter {
     }
     const std::size_t es = std::size_t{1} << wc;
     const std::size_t nb = opt ? (n + 7) / 8 : 0;
-    const std::size_t tb = bits_per < 8 ? (n * bits_per + 7) / 8 : n;
+    const std::size_t tb = bits_per < 8 ? (n * bits_per + 7) / 8 : n * (bits_per / 8);
     const std::size_t total = n * es + nb + tb;
     if (total != 0) {
       if (std::uint8_t* p = b_.claim(total)) {
@@ -558,7 +558,7 @@ class GraphWriter {
           if (bits_per < 8) {
             types[i / per] = static_cast<std::uint8_t>(types[i / per] | ((e.id & mask) << ((i % per) * bits_per)));
           } else {
-            types[i] = static_cast<std::uint8_t>(e.id);
+            detail::put_le_n(types + i * (bits_per / 8), e.id, bits_per / 8);
           }
         }
       }

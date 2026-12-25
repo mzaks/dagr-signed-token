@@ -26,10 +26,9 @@
 from std.collections import Dict, Set
 from std.io.file import FileHandle
 from std.memory import unsafe_memcpy, unsafe_memcmp, unsafe_memset_zero
-from std.hashlib import Hasher
+from std.hash import Hasher
 from std.bit import bit_width
-from std.sys import CompilationTarget
-from std.sys.intrinsics import llvm_intrinsic, inlined_assembly
+from std.sys import CompilationTarget, inlined_assembly
 
 
 # ── varint / zigzag helpers (free functions; also used by the generated serde) ─────
@@ -131,7 +130,7 @@ def union_slot_wc(payload_bytes: Int) -> Int:
 struct UArrElem(Copyable, Movable, ImplicitlyCopyable):
     var kind: UInt8
     var val: UInt64
-    var tid: UInt8
+    var tid: UInt32
     var is_nil: Bool
 
 
@@ -816,17 +815,23 @@ struct Builder[VT_MAX: Int = 32](Movable):
             _ = self.store_bytes(nil)
         if bp < 8:                                   # sub-byte typeId bitset
             var per = 8 // bp
-            var mask = UInt8((1 << bp) - 1)
+            var mask = UInt32((1 << bp) - 1)
             var bs = self._zeros((count * bp + 7) // 8)
             for j in range(count):
                 var idx = count - 1 - j
-                var tid = UInt8(0) if applied[j].is_nil else applied[j].tid
-                bs[idx // per] |= (tid & mask) << UInt8((idx % per) * bp)
+                var tid = UInt32(0) if applied[j].is_nil else applied[j].tid
+                bs[idx // per] |= UInt8(tid & mask) << UInt8((idx % per) * bp)
             _ = self.store_bytes(bs)
-        else:                                        # one byte per typeId (cap ≤ 255)
-            self._reserve(len(applied))
+        else:                                        # 1, 2 or 4 bytes per typeId, by capacity
+            self._reserve(len(applied) * (bp // 8))
             for a in applied:
-                _ = self.store_u8[False](UInt8(0) if a.is_nil else a.tid)
+                var tid = UInt32(0) if a.is_nil else a.tid
+                if bp == 8:
+                    _ = self.store_u8[False](UInt8(tid))
+                elif bp == 16:
+                    _ = self.store_u16[False](UInt16(tid))
+                else:
+                    _ = self.store_u32[False](tid)
         return self.store_leb((UInt64(count) << 2) | UInt64(wc))
 
     # ── packed-node array bodies: [blockLen][count-tag][elems] (self-sizing) ───────
@@ -914,22 +919,22 @@ struct Builder[VT_MAX: Int = 32](Movable):
     # packed, mode 1 (`>> raw` fields) raw native-LE.
     def store_packed_float32_array(mut self, vals: List[Float32], raw: Bool) -> Int:
         var before = self.cursor
-        self._reserve(len(vals) * 5)                  # ≤ 5 bytes per element (f32 + tag)
-        for i in range(len(vals) - 1, -1, -1):
-            if raw:
-                _ = self.store_f32[False](vals[i])
-            else:
+        if raw:                                       # one native-LE block
+            _ = self.store_raw_block(vals, 4)
+        else:
+            self._reserve(len(vals) * 5)              # ≤ 5 bytes per element (f32 + tag)
+            for i in range(len(vals) - 1, -1, -1):
                 _ = self.store_packed_float32[False](vals[i], True)
         _ = self.store_leb((UInt64(len(vals)) << 2) | (UInt64(1) if raw else UInt64(0)))
         return self.store_leb(UInt64(self.cursor - before))
 
     def store_packed_float64_array(mut self, vals: List[Float64], raw: Bool) -> Int:
         var before = self.cursor
-        self._reserve(len(vals) * 9)                  # ≤ 9 bytes per element (f64 + tag)
-        for i in range(len(vals) - 1, -1, -1):
-            if raw:
-                _ = self.store_f64[False](vals[i])
-            else:
+        if raw:                                       # one native-LE block
+            _ = self.store_raw_block(vals, 8)
+        else:
+            self._reserve(len(vals) * 9)              # ≤ 9 bytes per element (f64 + tag)
+            for i in range(len(vals) - 1, -1, -1):
                 _ = self.store_packed_float64[False](vals[i], True)
         _ = self.store_leb((UInt64(len(vals)) << 2) | (UInt64(1) if raw else UInt64(0)))
         return self.store_leb(UInt64(self.cursor - before))
@@ -1484,19 +1489,20 @@ struct FileDestination(SinkDestination):
     `write` issues one `write_bytes` per record, so completed records are in the file
     even if the process dies before `close()`. `flush` is a no-op: the Mojo `FileHandle`
     does no user-space buffering and exposes no fsync."""
-    var file: FileHandle
+    var file: Optional[FileHandle]   # None once closed: `FileHandle.close` consumes the handle
 
     def __init__(out self, var file: FileHandle):
         self.file = file^
 
     def write(mut self, bytes: Span[UInt8, _]) raises:
-        self.file.write_bytes(bytes)
+        self.file.value().write_bytes(bytes)
 
     def flush(mut self) raises:
         pass
 
     def close(mut self) raises:
-        self.file.close()
+        if self.file:
+            self.file.take().close()
 
 
 struct BufferedFileDestination(SinkDestination):
@@ -1511,7 +1517,7 @@ struct BufferedFileDestination(SinkDestination):
     Durability trade-off: up to `capacity` bytes of already-appended records live only in
     memory until `flush()` or `close()`, and are lost if the process dies first. The
     buffer is NOT drained on destruction (a destructor cannot raise), so call `close()`."""
-    var file: FileHandle
+    var file: Optional[FileHandle]   # None once closed: `FileHandle.close` consumes the handle
     var buffer: List[UInt8]
     var capacity: Int
 
@@ -1522,14 +1528,14 @@ struct BufferedFileDestination(SinkDestination):
 
     def _drain(mut self) raises:
         if len(self.buffer) > 0:
-            self.file.write_bytes(Span(self.buffer))
+            self.file.value().write_bytes(Span(self.buffer))
             self.buffer.clear()
 
     def write(mut self, bytes: Span[UInt8, _]) raises:
         if len(self.buffer) + len(bytes) > self.capacity:
             self._drain()
             if len(bytes) >= self.capacity:
-                self.file.write_bytes(bytes)
+                self.file.value().write_bytes(bytes)
                 return
         self.buffer.extend(bytes)
 
@@ -1539,4 +1545,5 @@ struct BufferedFileDestination(SinkDestination):
 
     def close(mut self) raises:
         self._drain()
-        self.file.close()
+        if self.file:
+            self.file.take().close()

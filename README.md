@@ -83,7 +83,7 @@ Dagr CLI from PyPI; the `run_*.sh` scripts auto-detect it: if `dagr` is on your 
 regenerate `gen/` first, otherwise they use what's committed.
 
 ```bash
-pip install 'dagr-cli>=2026.12.0'   # or: uv tool install dagr-cli
+pip install 'dagr-cli>=2026.12.1'   # or: uv tool install dagr-cli
 dagr build        # reads schema.py, re-emits gen/<language>/ for all ten languages
 ```
 
@@ -354,7 +354,8 @@ which a single-pass `gate` closure fixed, ~12360 → ~8420 ns). Two later passes
 - **Mojo** later dropped `ArcPointer` entirely. The recursive union needs heap indirection to
   break the `Movable`/`Deinitable` conformance cycle; a generated **non-atomic `_Box`** (an
   erased untracked pointer + *unconditional* conformance) does it without atomics — where stdlib
-  `OwnedPointer` can't (its deinit is conditional, so the cycle returns). Better still, the
+  `OwnedPointer` can't (its deinit is conditional, so the cycle returns). Since dagr-cli 2026.12.1 (Mojo 1.3)
+  the value is a native recursive `union` and `_Box` is gone. Better still, the
   **`reflect`** path skips the intermediate tree altogether: `std.reflection` walks a live value
   struct and emits the union bytes directly (byte-identical, sound by borrow) — mint ~1 µs.
 - **Swift** verify was dominated by **CryptoKit HMAC** (~1.5 µs/op of per-call `SymmetricKey`/

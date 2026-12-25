@@ -10,7 +10,7 @@
 # handles are live (like Rust's borrow / Swift's heap-stable class).
 
 from std.collections import Set
-from std.hashlib import Hasher
+from std.hash import Hasher
 
 comptime IDX_MASK = (UInt64(1) << 40) - 1
 
@@ -83,9 +83,11 @@ struct EqPair(Copyable, Movable, ImplicitlyCopyable, Hashable, Equatable):
         self.ri.__hash__(hasher)
 
 
+from std.builtin._enum import EnumLike
+
 @fieldwise_init
-struct JsonTag(Copyable, Movable, ImplicitlyCopyable, Equatable, Writable):
-    """Type-safe wrapper for the `Json` union discriminant; wire = raw UInt8."""
+struct JsonTag(EnumLike, TrivialRegisterPassable, Equatable, Writable):
+    """Which variant a `Json` holds; wire = raw UInt8."""
     var raw: UInt8
     comptime string = Self(UInt8(0))
     comptime number = Self(UInt8(1))
@@ -93,20 +95,50 @@ struct JsonTag(Copyable, Movable, ImplicitlyCopyable, Equatable, Writable):
     comptime array = Self(UInt8(3))
     comptime object = Self(UInt8(4))
     comptime data = Self(UInt8(5))
+    comptime _enum_is_exhaustive = False
+    comptime _enum_case_names = ParameterList.Of["string".value, "number".value, "bool".value, "array".value, "object".value, "data".value].values
+    comptime _Ts = TypeList.Of[Trait=AnyType, NoneType, NoneType, NoneType, NoneType, NoneType, NoneType]
+    comptime _enum_case_types = Self._Ts.values
+
+    @always_inline
+    def _get_enum_discriminant(self) -> Int:
+        return Int(self.raw) if self.raw < 6 else -1
+
+    @always_inline
+    def _unsafe_get_enum_payload[id: Int](ref self) -> ref[self] Self._Ts()[id]:
+        return Pointer(to=self).unsafe_bitcast[Self._Ts()[id]]()[]
+
+    @always_inline
     def __eq__(self, other: Self) -> Bool:
         return self.raw == other.raw
+
+    @always_inline
     def __ne__(self, other: Self) -> Bool:
         return self.raw != other.raw
 
-@fieldwise_init
-struct JsonValue(Copyable, Movable):
-    var tag: JsonTag
-    var string: Optional[String]
-    var number: Optional[Float64]
-    var bool: Optional[Bool]
-    var array: Optional[List[Optional[UInt64]]]
-    var object: Optional[List[UInt64]]
-    var data: Optional[List[UInt8]]
+union JsonValue(Copyable, Movable):
+    case string(String)
+    case number(Float64)
+    case bool(Bool)
+    case array(List[Optional[UInt64]])
+    case object(List[UInt64])
+    case data(List[UInt8])
+
+    @always_inline
+    def _tag(self) -> UInt8:
+        match self:
+            case .string(_):
+                return 0
+            case .number(_):
+                return 1
+            case .bool(_):
+                return 2
+            case .array(_):
+                return 3
+            case .object(_):
+                return 4
+            case .data(_):
+                return 5
 
 @fieldwise_init
 struct ClaimsValues(Copyable, Movable):
@@ -140,25 +172,25 @@ struct Claims[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writa
         return Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self._a[])))
     def subject(self) -> Optional[String]:
         return self._a[]._arr_claims[self._i()].subject.copy()
-    def subject_slice(self) -> Optional[StringSlice[origin_of(self._a[]._arr_claims[self._i()].subject.value())]]:
+    def subject_slice(self) -> Optional[StringSpan[origin_of(self._a[]._arr_claims[self._i()].subject.value())]]:
         if self._a[]._arr_claims[self._i()].subject:
-            return Optional(StringSlice(self._a[]._arr_claims[self._i()].subject.value()))
+            return Optional(StringSpan(self._a[]._arr_claims[self._i()].subject.value()))
         return None
     def set_subject(self, var v: String):
         self._mut()[]._arr_claims[self._i()].subject = Optional(v^)
     def issuer(self) -> Optional[String]:
         return self._a[]._arr_claims[self._i()].issuer.copy()
-    def issuer_slice(self) -> Optional[StringSlice[origin_of(self._a[]._arr_claims[self._i()].issuer.value())]]:
+    def issuer_slice(self) -> Optional[StringSpan[origin_of(self._a[]._arr_claims[self._i()].issuer.value())]]:
         if self._a[]._arr_claims[self._i()].issuer:
-            return Optional(StringSlice(self._a[]._arr_claims[self._i()].issuer.value()))
+            return Optional(StringSpan(self._a[]._arr_claims[self._i()].issuer.value()))
         return None
     def set_issuer(self, var v: String):
         self._mut()[]._arr_claims[self._i()].issuer = Optional(v^)
     def audience(self) -> Optional[String]:
         return self._a[]._arr_claims[self._i()].audience.copy()
-    def audience_slice(self) -> Optional[StringSlice[origin_of(self._a[]._arr_claims[self._i()].audience.value())]]:
+    def audience_slice(self) -> Optional[StringSpan[origin_of(self._a[]._arr_claims[self._i()].audience.value())]]:
         if self._a[]._arr_claims[self._i()].audience:
-            return Optional(StringSlice(self._a[]._arr_claims[self._i()].audience.value()))
+            return Optional(StringSpan(self._a[]._arr_claims[self._i()].audience.value()))
         return None
     def set_audience(self, var v: String):
         self._mut()[]._arr_claims[self._i()].audience = Optional(v^)
@@ -312,8 +344,8 @@ struct JsonMember[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, W
         return Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self._a[])))
     def key(self) -> String:
         return self._a[]._arr_json_member[self._i()].key.copy()
-    def key_slice(self) -> StringSlice[origin_of(self._a[]._arr_json_member[self._i()].key)]:
-        return StringSlice(self._a[]._arr_json_member[self._i()].key)
+    def key_slice(self) -> StringSpan[origin_of(self._a[]._arr_json_member[self._i()].key)]:
+        return StringSpan(self._a[]._arr_json_member[self._i()].key)
     def set_key(self, var v: String):
         self._mut()[]._arr_json_member[self._i()].key = v^
     def value(self) -> Optional[Json[Self.o]]:
@@ -390,67 +422,92 @@ struct Json[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writabl
     def _aid(self) -> Int:
         return Int(Pointer(to=self._a[]))
     def tag(self) -> JsonTag:
-        return self._a[]._arr_json[self._uidx].tag
+        return JsonTag(self._a[]._arr_json[self._uidx]._tag())
     def is_string(self) -> Bool:
-        return self._a[]._arr_json[self._uidx].tag == JsonTag(0)
+        return self._a[]._arr_json[self._uidx]._tag() == 0
     def string(self) raises -> String:
-        if self._a[]._arr_json[self._uidx].tag != JsonTag(0):
-            raise Error("Json variant string: tag mismatch")
-        return self._a[]._arr_json[self._uidx].string.value().copy()
-    def _string_ref(self) -> ref[origin_of(self._a[]._arr_json[self._uidx].string.value())] String:
-        return self._a[]._arr_json[self._uidx].string.value()
-    def string_ref(self) raises -> ref[origin_of(self._a[]._arr_json[self._uidx].string.value())] String:
-        if self._a[]._arr_json[self._uidx].tag != JsonTag(0):
-            raise Error("Json variant string: tag mismatch")
-        return self._a[]._arr_json[self._uidx].string.value()
+        match self._a[]._arr_json[self._uidx]:
+            case .string(ref _v):
+                return _v.copy()
+            case _:
+                raise Error("Json variant string: tag mismatch")
+    def string_ref(self) raises -> ref[Self.o] String:
+        match self._a[]._arr_json[self._uidx]:
+            case .string(ref _v):
+                return Pointer(to=_v).unsafe_origin_cast[Self.o]()[]
+            case _:
+                raise Error("Json variant string: tag mismatch")
     def is_number(self) -> Bool:
-        return self._a[]._arr_json[self._uidx].tag == JsonTag(1)
+        return self._a[]._arr_json[self._uidx]._tag() == 1
     def number(self) raises -> Float64:
-        if self._a[]._arr_json[self._uidx].tag != JsonTag(1):
-            raise Error("Json variant number: tag mismatch")
-        return self._a[]._arr_json[self._uidx].number.value()
+        match self._a[]._arr_json[self._uidx]:
+            case .number(ref _v):
+                return _v
+            case _:
+                raise Error("Json variant number: tag mismatch")
     def is_bool(self) -> Bool:
-        return self._a[]._arr_json[self._uidx].tag == JsonTag(2)
+        return self._a[]._arr_json[self._uidx]._tag() == 2
     def bool(self) raises -> Bool:
-        if self._a[]._arr_json[self._uidx].tag != JsonTag(2):
-            raise Error("Json variant bool: tag mismatch")
-        return self._a[]._arr_json[self._uidx].bool.value()
+        match self._a[]._arr_json[self._uidx]:
+            case .bool(ref _v):
+                return _v
+            case _:
+                raise Error("Json variant bool: tag mismatch")
     def is_array(self) -> Bool:
-        return self._a[]._arr_json[self._uidx].tag == JsonTag(3)
+        return self._a[]._arr_json[self._uidx]._tag() == 3
     def array(self) raises -> List[Optional[Json[Self.o]]]:
-        if self._a[]._arr_json[self._uidx].tag != JsonTag(3):
-            raise Error("Json variant array: tag mismatch")
-        var _st = self._a[]._arr_json[self._uidx].array.value().copy()
-        var _out = List[Optional[Json[Self.o]]]()
-        for _k in range(len(_st)):
-            var _e = _st[_k]
-            if _e:
-                _out.append(Optional(Json[Self.o](self._a, Int(_e.value()))))
-            else:
-                _out.append(None)
-        return _out^
+        match self._a[]._arr_json[self._uidx]:
+            case .array(ref _v):
+                var _out = List[Optional[Json[Self.o]]]()
+                for _k in range(len(_v)):
+                    var _e = _v[_k]
+                    if _e:
+                        _out.append(Optional(Json[Self.o](self._a, Int(_e.value()))))
+                    else:
+                        _out.append(None)
+                return _out^
+            case _:
+                raise Error("Json variant array: tag mismatch")
     def is_object(self) -> Bool:
-        return self._a[]._arr_json[self._uidx].tag == JsonTag(4)
+        return self._a[]._arr_json[self._uidx]._tag() == 4
     def object(self) raises -> List[JsonMember[Self.o]]:
-        if self._a[]._arr_json[self._uidx].tag != JsonTag(4):
-            raise Error("Json variant object: tag mismatch")
-        var _st = self._a[]._arr_json[self._uidx].object.value().copy()
-        var _out = List[JsonMember[Self.o]]()
-        for _k in range(len(_st)):
-            _out.append(JsonMember[Self.o](self._a, _st[_k]))
-        return _out^
+        match self._a[]._arr_json[self._uidx]:
+            case .object(ref _v):
+                var _out = List[JsonMember[Self.o]]()
+                for _k in range(len(_v)):
+                    _out.append(JsonMember[Self.o](self._a, _v[_k]))
+                return _out^
+            case _:
+                raise Error("Json variant object: tag mismatch")
     def is_data(self) -> Bool:
-        return self._a[]._arr_json[self._uidx].tag == JsonTag(5)
+        return self._a[]._arr_json[self._uidx]._tag() == 5
     def data(self) raises -> List[UInt8]:
-        if self._a[]._arr_json[self._uidx].tag != JsonTag(5):
-            raise Error("Json variant data: tag mismatch")
-        return self._a[]._arr_json[self._uidx].data.value().copy()
-    def _data_ref(self) -> ref[origin_of(self._a[]._arr_json[self._uidx].data.value())] List[UInt8]:
-        return self._a[]._arr_json[self._uidx].data.value()
-    def data_ref(self) raises -> ref[origin_of(self._a[]._arr_json[self._uidx].data.value())] List[UInt8]:
-        if self._a[]._arr_json[self._uidx].tag != JsonTag(5):
-            raise Error("Json variant data: tag mismatch")
-        return self._a[]._arr_json[self._uidx].data.value()
+        match self._a[]._arr_json[self._uidx]:
+            case .data(ref _v):
+                return _v.copy()
+            case _:
+                raise Error("Json variant data: tag mismatch")
+    def data_ref(self) raises -> ref[Self.o] List[UInt8]:
+        match self._a[]._arr_json[self._uidx]:
+            case .data(ref _v):
+                return Pointer(to=_v).unsafe_origin_cast[Self.o]()[]
+            case _:
+                raise Error("Json variant data: tag mismatch")
+    def value(self) raises -> JsonCase[Self.o]:
+        """The active variant, for `match`. A text or list in it is a copy."""
+        match self._a[]._arr_json[self._uidx]:
+            case .string(_):
+                return JsonCase[Self.o].string(self.string())
+            case .number(_):
+                return JsonCase[Self.o].number(self.number())
+            case .bool(_):
+                return JsonCase[Self.o].bool(self.bool())
+            case .array(_):
+                return JsonCase[Self.o].array(self.array())
+            case .object(_):
+                return JsonCase[Self.o].object(self.object())
+            case .data(_):
+                return JsonCase[Self.o].data(self.data())
     def write_to[W: Writer](self, mut writer: W):
         var seen = Set[NodeKey]()
         self._repr_cyc(writer, seen)
@@ -460,20 +517,21 @@ struct Json[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writabl
             writer.write("Json@", self._uidx)
             return
         seen.add(key)
-        var t = self._a[]._arr_json[self._uidx].tag
-        writer.write("Json(", String(t.raw), "):")
-        if t == JsonTag(0):
-            writer.write(self._string_ref())
-        elif t == JsonTag(1):
-            writer.write(String(self._a[]._arr_json[self._uidx].number.value()))
-        elif t == JsonTag(2):
-            writer.write(String(self._a[]._arr_json[self._uidx].bool.value()))
-        elif t == JsonTag(3):
-            writer.write("[", len(self._a[]._arr_json[self._uidx].array.value()), " items]")
-        elif t == JsonTag(4):
-            writer.write("[", len(self._a[]._arr_json[self._uidx].object.value()), " items]")
-        elif t == JsonTag(5):
-            writer.write("[", len(self._data_ref()), "b]")
+        var t = self._a[]._arr_json[self._uidx]._tag()
+        writer.write("Json(", String(t), "):")
+        match self._a[]._arr_json[self._uidx]:
+            case .string(ref _v):
+                writer.write(_v)
+            case .number(ref _v):
+                writer.write(String(_v))
+            case .bool(ref _v):
+                writer.write(String(_v))
+            case .array(ref _v):
+                writer.write("[", len(_v), " items]")
+            case .object(ref _v):
+                writer.write("[", len(_v), " items]")
+            case .data(ref _v):
+                writer.write("[", len(_v), "b]")
     def __hash__[H: Hasher](self, mut hasher: H):
         var seen = Set[NodeKey]()
         self._hash_cyc(hasher, seen)
@@ -483,25 +541,26 @@ struct Json[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writabl
             UInt64(0).__hash__(hasher)
             return
         seen.add(key)
-        var t = self._a[]._arr_json[self._uidx].tag
+        var t = self._a[]._arr_json[self._uidx]._tag()
         UInt64(2).__hash__(hasher)
-        t.raw.__hash__(hasher)
-        if t == JsonTag(0):
-            self._string_ref().__hash__(hasher)
-        elif t == JsonTag(1):
-            String(self._a[]._arr_json[self._uidx].number.value()).__hash__(hasher)
-        elif t == JsonTag(2):
-            self._a[]._arr_json[self._uidx].bool.value().__hash__(hasher)
-        elif t == JsonTag(3):
-            for _e in self._a[]._arr_json[self._uidx].array.value():
-                if _e:
-                    Json[Self.o](self._a, Int(_e.value()))._hash_cyc(hasher, seen)
-        elif t == JsonTag(4):
-            for _e in self._a[]._arr_json[self._uidx].object.value():
-                var _p = _e
-                JsonMember[Self.o](self._a, _p)._hash_cyc(hasher, seen)
-        elif t == JsonTag(5):
-            self._data_ref().__hash__(hasher)
+        t.__hash__(hasher)
+        match self._a[]._arr_json[self._uidx]:
+            case .string(ref _v):
+                _v.__hash__(hasher)
+            case .number(ref _v):
+                String(_v).__hash__(hasher)
+            case .bool(ref _v):
+                _v.__hash__(hasher)
+            case .array(ref _v):
+                for _e in _v:
+                    if _e:
+                        Json[Self.o](self._a, Int(_e.value()))._hash_cyc(hasher, seen)
+            case .object(ref _v):
+                for _e in _v:
+                    var _p = _e
+                    JsonMember[Self.o](self._a, _p)._hash_cyc(hasher, seen)
+            case .data(ref _v):
+                _v.__hash__(hasher)
     def __eq__(self, other: Self) -> Bool:
         return self.equals(other)
     def __ne__(self, other: Self) -> Bool:
@@ -514,45 +573,82 @@ struct Json[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writabl
         if pair in seen:
             return True
         seen.add(pair)
-        var t = self._a[]._arr_json[self._uidx].tag
-        if t != other._a[]._arr_json[other._uidx].tag:
-            return False
-        if t == JsonTag(0):
-            if self._string_ref() != other._string_ref():
-                return False
-        elif t == JsonTag(1):
-            if self._a[]._arr_json[self._uidx].number.value() != other._a[]._arr_json[other._uidx].number.value():
-                return False
-        elif t == JsonTag(2):
-            if self._a[]._arr_json[self._uidx].bool.value() != other._a[]._arr_json[other._uidx].bool.value():
-                return False
-        elif t == JsonTag(3):
-            ref _sl = self._a[]._arr_json[self._uidx].array.value()
-            ref _ol = other._a[]._arr_json[other._uidx].array.value()
-            if len(_sl) != len(_ol):
-                return False
-            for _k in range(len(_sl)):
-                ref _se = _sl[_k]
-                ref _oe = _ol[_k]
-                if Bool(_se) != Bool(_oe):
-                    return False
-                if Bool(_se) and Bool(_oe):
-                    if not Json[Self.o](self._a, Int(_se.value()))._eq_cyc(Json[o2](other._a, Int(_oe.value())), seen):
+        match self._a[]._arr_json[self._uidx]:
+            case .string(ref _s):
+                match other._a[]._arr_json[other._uidx]:
+                    case .string(ref _o):
+                        if _s != _o:
+                            return False
+                        return True
+                    case _:
                         return False
-        elif t == JsonTag(4):
-            ref _sl = self._a[]._arr_json[self._uidx].object.value()
-            ref _ol = other._a[]._arr_json[other._uidx].object.value()
-            if len(_sl) != len(_ol):
-                return False
-            for _k in range(len(_sl)):
-                var _sp = _sl[_k]
-                var _op = _ol[_k]
-                if not JsonMember[Self.o](self._a, _sp)._eq_cyc(JsonMember[o2](other._a, _op), seen):
-                    return False
-        elif t == JsonTag(5):
-            if self._data_ref() != other._data_ref():
-                return False
-        return True
+            case .number(ref _s):
+                match other._a[]._arr_json[other._uidx]:
+                    case .number(ref _o):
+                        if _s != _o:
+                            return False
+                        return True
+                    case _:
+                        return False
+            case .bool(ref _s):
+                match other._a[]._arr_json[other._uidx]:
+                    case .bool(ref _o):
+                        if _s != _o:
+                            return False
+                        return True
+                    case _:
+                        return False
+            case .array(ref _s):
+                match other._a[]._arr_json[other._uidx]:
+                    case .array(ref _o):
+                        ref _sl = _s
+                        ref _ol = _o
+                        if len(_sl) != len(_ol):
+                            return False
+                        for _k in range(len(_sl)):
+                            ref _se = _sl[_k]
+                            ref _oe = _ol[_k]
+                            if Bool(_se) != Bool(_oe):
+                                return False
+                            if Bool(_se) and Bool(_oe):
+                                if not Json[Self.o](self._a, Int(_se.value()))._eq_cyc(Json[o2](other._a, Int(_oe.value())), seen):
+                                    return False
+                        return True
+                    case _:
+                        return False
+            case .object(ref _s):
+                match other._a[]._arr_json[other._uidx]:
+                    case .object(ref _o):
+                        ref _sl = _s
+                        ref _ol = _o
+                        if len(_sl) != len(_ol):
+                            return False
+                        for _k in range(len(_sl)):
+                            var _sp = _sl[_k]
+                            var _op = _ol[_k]
+                            if not JsonMember[Self.o](self._a, _sp)._eq_cyc(JsonMember[o2](other._a, _op), seen):
+                                return False
+                        return True
+                    case _:
+                        return False
+            case .data(ref _s):
+                match other._a[]._arr_json[other._uidx]:
+                    case .data(ref _o):
+                        if _s != _o:
+                            return False
+                        return True
+                    case _:
+                        return False
+
+
+union JsonCase[o: Origin[mut=False]](Copyable, Movable):
+    case string(String)
+    case number(Float64)
+    case bool(Bool)
+    case array(List[Optional[Json[Self.o]]])
+    case object(List[JsonMember[Self.o]])
+    case data(List[UInt8])
+    case unknown(UInt64)
 
 struct TokenArena(Movable):
     var _arr_claims: List[ClaimsValues]
@@ -566,15 +662,15 @@ struct TokenArena(Movable):
         self._root = None
     def new_json_string[o: Origin[mut=False], //](ref [o] self, var v: String) -> Json[o]:
         var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
-        up[]._arr_json.append(JsonValue(tag=JsonTag(0), string=Optional(v^), number=None, bool=None, array=None, object=None, data=None))
+        up[]._arr_json.append(JsonValue.string(v^))
         return Json[o](Pointer(to=self), len(self._arr_json) - 1)
     def new_json_number[o: Origin[mut=False], //](ref [o] self, var v: Float64) -> Json[o]:
         var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
-        up[]._arr_json.append(JsonValue(tag=JsonTag(1), string=None, number=Optional(v), bool=None, array=None, object=None, data=None))
+        up[]._arr_json.append(JsonValue.number(v))
         return Json[o](Pointer(to=self), len(self._arr_json) - 1)
     def new_json_bool[o: Origin[mut=False], //](ref [o] self, var v: Bool) -> Json[o]:
         var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
-        up[]._arr_json.append(JsonValue(tag=JsonTag(2), string=None, number=None, bool=Optional(v), array=None, object=None, data=None))
+        up[]._arr_json.append(JsonValue.bool(v))
         return Json[o](Pointer(to=self), len(self._arr_json) - 1)
     def new_json_array[o: Origin[mut=False], //](ref [o] self, v: List[Optional[Json[o]]]) -> Json[o]:
         var _sv = List[Optional[UInt64]]()
@@ -585,29 +681,29 @@ struct TokenArena(Movable):
             else:
                 _sv.append(None)
         var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
-        up[]._arr_json.append(JsonValue(tag=JsonTag(3), string=None, number=None, bool=None, array=Optional(_sv^), object=None, data=None))
+        up[]._arr_json.append(JsonValue.array(_sv^))
         return Json[o](Pointer(to=self), len(self._arr_json) - 1)
     def new_json_object[o: Origin[mut=False], //](ref [o] self, v: List[JsonMember[o]]) -> Json[o]:
         var _sv = List[UInt64]()
         for _k in range(len(v)):
             _sv.append(v[_k]._packed)
         var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
-        up[]._arr_json.append(JsonValue(tag=JsonTag(4), string=None, number=None, bool=None, array=None, object=Optional(_sv^), data=None))
+        up[]._arr_json.append(JsonValue.object(_sv^))
         return Json[o](Pointer(to=self), len(self._arr_json) - 1)
     def new_json_data[o: Origin[mut=False], //](ref [o] self, var v: List[UInt8]) -> Json[o]:
         var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
-        up[]._arr_json.append(JsonValue(tag=JsonTag(5), string=None, number=None, bool=None, array=None, object=None, data=Optional(v^)))
+        up[]._arr_json.append(JsonValue.data(v^))
         return Json[o](Pointer(to=self), len(self._arr_json) - 1)
     def new_claims[o: Origin[mut=False], //](ref [o] self, var subject: String = String(""), var issuer: String = String(""), var audience: String = String(""), var issued_at: UInt64 = UInt64(0), var expires_at: UInt64 = UInt64(0)) -> Claims[o]:
-        var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
-        var idx = len(self._arr_claims)
-        up[]._arr_claims.append(ClaimsValues(subject=Optional(subject^), issuer=Optional(issuer^), audience=Optional(audience^), issued_at=issued_at, expires_at=expires_at, scopes=List[String](), custom=None, _has_scopes=False))
-        return Claims[o](Pointer(to=self), _pack(0, idx))
+        var _up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
+        var _idx = len(self._arr_claims)
+        _up[]._arr_claims.append(ClaimsValues(subject=Optional(subject^), issuer=Optional(issuer^), audience=Optional(audience^), issued_at=issued_at, expires_at=expires_at, scopes=List[String](), custom=None, _has_scopes=False))
+        return Claims[o](Pointer(to=self), _pack(0, _idx))
     def new_json_member[o: Origin[mut=False], //](ref [o] self, var key: String = String("")) -> JsonMember[o]:
-        var up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
-        var idx = len(self._arr_json_member)
-        up[]._arr_json_member.append(JsonMemberValues(key=key^, value=None))
-        return JsonMember[o](Pointer(to=self), _pack(0, idx))
+        var _up = Pointer[TokenArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
+        var _idx = len(self._arr_json_member)
+        _up[]._arr_json_member.append(JsonMemberValues(key=key^, value=None))
+        return JsonMember[o](Pointer(to=self), _pack(0, _idx))
     def root[o: Origin[mut=False], //](ref [o] self) -> Optional[Claims[o]]:
         if not self._root:
             return None

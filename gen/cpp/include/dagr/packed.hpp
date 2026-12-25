@@ -646,7 +646,7 @@ template <class View>
 inline View union_view_at(Bytes b, const UnionCursor& s) noexcept {
   const Varint h = read_leb(b, s.header);
   if (h.len == 0) return View();
-  return View(b, s.payload, static_cast<std::uint32_t>((h.value >> 3) & 0xffu), static_cast<std::uint32_t>(h.value & 7u));
+  return View(b, s.payload, union_type_id(h.value >> 3), static_cast<std::uint32_t>(h.value & 7u));
 }
 
 inline void union_advance(Bytes b, UnionCursor& s) noexcept {

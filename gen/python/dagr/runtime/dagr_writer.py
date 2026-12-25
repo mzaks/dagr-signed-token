@@ -982,9 +982,9 @@ class Builder:
                 tid = applied[j]["tid"] if applied[j] is not None else 0
                 bs[idx // per] |= (tid & mask) << ((idx % per) * bp)
             self.store_bytes(bs)
-        else:                                      # one byte per typeId
+        else:                                      # 1, 2 or 4 bytes per typeId, by capacity
             for a in applied:
-                self.store_u8(a["tid"] if a is not None else 0)
+                self.store_bytes((a["tid"] if a is not None else 0).to_bytes(bp // 8, "little"))
         return self.store_leb((count << 2) | wc)
 
     # ── union field slot (regular/frozen) ─────────────────────────────────────

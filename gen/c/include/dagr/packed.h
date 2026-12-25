@@ -377,7 +377,7 @@ static inline bool dagr_pk_next_union(dagr_pk_array *a, dagr_pk_union_header *h,
       a->payload = SIZE_MAX;
     } else {
       h->payload = a->payload;
-      h->tag = (uint32_t)((r.value >> 3) & 0xffu);
+      h->tag = dagr_union_type_id(r.value >> 3);
       h->code = (uint32_t)(r.value & 7u);
       a->pos += r.len;
       const size_t len = dagr_packed_union_payload_bytes(a->buf, a->payload, h->code);

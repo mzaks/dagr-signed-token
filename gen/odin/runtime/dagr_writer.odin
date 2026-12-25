@@ -293,7 +293,7 @@ union_slot_wc :: proc(payload_bytes: int) -> int {
 // One applied element of a regular/frozen union array (§4.9). `kind`: 0 value (val = raw
 // bit-pattern), 1 pointer (val = content offset → slot `contentEnd-val`), 2 bidir node
 // (slot `(contentEnd-val)<<1`). `is_nil` = an AWO absent element.
-UArrElem :: struct { kind: u8, val: u64, tid: u8, is_nil: bool }
+UArrElem :: struct { kind: u8, val: u64, tid: u32, is_nil: bool }
 
 // Regular/frozen union array (§4.9): element content already stored (pass 1); `applied` in
 // REVERSED element order (applied[j] = element count-1-j), nil-marked for AWO absent. Stores
@@ -326,16 +326,23 @@ store_union_array :: proc(b: ^Builder, count: int, applied: []UArrElem, bp: int,
 	}
 	if bp < 8 {                                       // sub-byte typeId bitset
 		per := 8 / bp
-		mask := u8((1 << uint(bp)) - 1)
+		mask := u32((1 << uint(bp)) - 1)
 		bs := _zeros((count * bp + 7) / 8)
 		for j in 0 ..< count {
 			idx := count - 1 - j
-			tid := applied[j].is_nil ? u8(0) : applied[j].tid
-			bs[idx / per] |= (tid & mask) << u8((idx % per) * bp)
+			tid := applied[j].is_nil ? u32(0) : applied[j].tid
+			bs[idx / per] |= u8(tid & mask) << u8((idx % per) * bp)
 		}
 		_ = _push(b, bs)
-	} else {                                          // one byte per typeId (cap ≤ 255)
-		for a in applied { _ = store_u8(b, a.is_nil ? 0 : a.tid) }
+	} else {                                          // 1, 2 or 4 bytes per typeId, by capacity
+		for a in applied {
+			tid := a.is_nil ? u32(0) : a.tid
+			switch bp {
+			case 8:  _ = store_u8(b, u8(tid))
+			case 16: _ = store_u16(b, u16(tid))
+			case:    _ = store_u32(b, tid)
+			}
+		}
 	}
 	return store_leb(b, (u64(count) << 2) | u64(wc))
 }

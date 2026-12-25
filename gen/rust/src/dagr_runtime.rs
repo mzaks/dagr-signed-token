@@ -768,8 +768,17 @@ pub fn read_value_ref_array(data: &[u8], at: usize) -> Result<Vec<Option<usize>>
     Ok(result)
 }
 
+// The type id of element `i` of a union array whose ids take `bits` (16 or 32, little-endian) each: a
+// union of capacity 256 or more. An id a `u8` cannot hold is 255, never cut to a variant it is not.
+#[inline]
+pub fn read_wide_union_tid(data: &[u8], tid_start: usize, i: usize, bits: usize) -> Option<u8> {
+    let w = bits / 8;
+    let b = data.get(tid_start.checked_add(i.checked_mul(w)?)?..)?.get(..w)?;
+    Some(if b[1..].iter().any(|&x| x != 0) { 255 } else { b[0] })
+}
+
 // Read a union array. Returns (Vec<(type_id, raw_payload)>, base) per element.
-// bits_per_tid: 1=.eighth, 2=.quarter, 4=.half, 8+=full byte per element.
+// bits_per_tid: 1=.eighth, 2=.quarter, 4=.half, 8 / 16 / 32=whole bytes per element.
 #[cfg(not(dagr_no_alloc))]
 pub fn read_union_array(data: &[u8], at: usize, bits_per_tid: usize) -> Result<(Vec<(u8, u64)>, usize), DagrError> {
     let (hdr, hl) = read_leb(data, at)?;
@@ -780,7 +789,7 @@ pub fn read_union_array(data: &[u8], at: usize, bits_per_tid: usize) -> Result<(
         1 => (count + 7) / 8,
         2 => (count + 3) / 4,
         4 => (count + 1) / 2,
-        _ => count,
+        _ => count * (bits_per_tid / 8),
     };
     let table_base = at + hl + tid_sec;
     let base = table_base + count * es;
@@ -790,7 +799,8 @@ pub fn read_union_array(data: &[u8], at: usize, bits_per_tid: usize) -> Result<(
             1 => (data.get(at + hl + (i >> 3)).copied().unwrap_or(0) >> (i & 7)) & 1,
             2 => (data.get(at + hl + (i >> 2)).copied().unwrap_or(0) >> ((i & 3) << 1)) & 3,
             4 => (data.get(at + hl + (i >> 1)).copied().unwrap_or(0) >> ((i & 1) << 2)) & 15,
-            _ => data.get(at + hl + i).copied().unwrap_or(0),
+            8 => data.get(at + hl + i).copied().unwrap_or(0),
+            _ => read_wide_union_tid(data, at + hl, i, bits_per_tid).ok_or(DagrError::InvalidData)?,
         };
         let payload = read_rel_offset(data, table_base + i * es, es).unwrap_or(0);
         result.push((tid, payload));
@@ -810,7 +820,7 @@ pub fn read_union_optional_array(data: &[u8], at: usize, bits_per_tid: usize) ->
         1 => (count + 7) / 8,
         2 => (count + 3) / 4,
         4 => (count + 1) / 2,
-        _ => count,
+        _ => count * (bits_per_tid / 8),
     };
     let tid_base = at + hl;
     let nil_base = tid_base + tid_sec;
@@ -827,7 +837,8 @@ pub fn read_union_optional_array(data: &[u8], at: usize, bits_per_tid: usize) ->
             1 => (data.get(tid_base + (i >> 3)).copied().unwrap_or(0) >> (i & 7)) & 1,
             2 => (data.get(tid_base + (i >> 2)).copied().unwrap_or(0) >> ((i & 3) << 1)) & 3,
             4 => (data.get(tid_base + (i >> 1)).copied().unwrap_or(0) >> ((i & 1) << 2)) & 15,
-            _ => data.get(tid_base + i).copied().unwrap_or(0),
+            8 => data.get(tid_base + i).copied().unwrap_or(0),
+            _ => read_wide_union_tid(data, tid_base, i, bits_per_tid).ok_or(DagrError::InvalidData)?,
         };
         let payload = read_rel_offset(data, table_base + i * es, es).unwrap_or(0);
         result.push(Some((tid, payload)));
@@ -2158,7 +2169,14 @@ impl DagrBuilder {
                 self.store_raw(&bs);
             }
             _ => {
-                for s in items.iter().rev() { self.store_u8(tid_of(s)); }
+                // whole bytes, by the union's capacity. Backward like the slots, so NOT reversed again
+                for s in items.iter() {
+                    match bits_per_tid {
+                        8 => { self.store_u8(tid_of(s)); }
+                        16 => { self.store_u16(tid_of(s) as u16); }
+                        _ => { self.store_u32(tid_of(s) as u32); }
+                    }
+                }
             }
         }
     }
@@ -2335,6 +2353,12 @@ impl DagrBuilder {
     pub fn finish_packed_storing(&mut self, id: CycleId) {
         self.packed_in_progress.remove(&id);
         self.node_cache.insert(id, self.cursor);
+    }
+
+    /// End of a regular / frozen node's packed copy inside a packed parent: not cached, because a
+    /// pointer must reach that node in its own encoding.
+    pub fn finish_packed_copy(&mut self, id: CycleId) {
+        self.packed_in_progress.remove(&id);
     }
 }
 

@@ -11,8 +11,7 @@
 # getters 1:1. Free functions unbind the origin (`Span[UInt8, _]`) so any borrow
 # is accepted; the accessor struct pins a concrete `Self.o` for node-ref chaining.
 from std.bit import count_trailing_zeros
-from std.sys import CompilationTarget
-from std.sys.intrinsics import llvm_intrinsic, inlined_assembly
+from std.sys import CompilationTarget, inlined_assembly
 from std.memory import unsafe_memcpy
 
 
@@ -511,8 +510,16 @@ def decode_bool_list(buf: Span[UInt8, _], at: Int) raises -> List[Bool]:
     return out^
 
 
-# Packed sub-byte enum array `[LEB count][packed bits]` → owned List[UInt8].
-def decode_enum_bit_list[bits: Int](buf: Span[UInt8, _], at: Int) raises -> List[UInt8]:
+# A generated enum type (spec/52 §3): a struct around its raw value. `from_raw` refuses a value at or
+# above the schema's capacity, so whatever a reader hands out is a case or a newer schema's case.
+trait RawEnum(ImplicitlyCopyable, Equatable, Deinitable):
+    @staticmethod
+    def from_raw[dt: DType](r: Scalar[dt]) raises -> Self:
+        ...
+
+
+# Packed sub-byte enum array `[LEB count][packed bits]` → owned List[E].
+def decode_enum_bit_list[E: RawEnum, bits: Int](buf: Span[UInt8, _], at: Int) raises -> List[E]:
     var c = read_leb(buf, at)
     var count = Int(c[0])
     var base = at + c[1]
@@ -520,22 +527,22 @@ def decode_enum_bit_list[bits: Int](buf: Span[UInt8, _], at: Int) raises -> List
     var mask = UInt8((1 << bits) - 1)
     _bounds(buf, base, (count + per_byte - 1) // per_byte)   # guard the packed-bits region once
     var bp = buf.unsafe_ptr()
-    var out = List[UInt8]()
+    var out = List[E]()
     for i in range(count):
         var byte = bp[unsafe_offset=base + i // per_byte]
-        out.append((byte >> UInt8((i % per_byte) * bits)) & mask)
+        out.append(E.from_raw((byte >> UInt8((i % per_byte) * bits)) & mask))
     return out^
 
 
-# Packed byte-aligned enum array `[LEB count][LEB rawValue per elem]` → List[Scalar[dt]].
-def decode_packed_enum_raw_list[dt: DType](buf: Span[UInt8, _], at: Int) raises -> List[Scalar[dt]]:
+# Packed byte-aligned enum array `[LEB count][LEB rawValue per elem]` → List[E].
+def decode_packed_enum_raw_list[E: RawEnum](buf: Span[UInt8, _], at: Int) raises -> List[E]:
     var c = read_leb(buf, at)
     var count = Int(c[0])
     var p = at + c[1]
-    var out = List[Scalar[dt]]()
+    var out = List[E]()
     for _ in range(count):
         var v = read_leb(buf, p)
-        out.append(Scalar[dt](v[0]))
+        out.append(E.from_raw(v[0]))
         p += v[1]
     return out^
 
@@ -708,14 +715,14 @@ def decode_packed_bool_opt_list(buf: Span[UInt8, _], at: Int) raises -> List[Opt
 
 
 # Packed sub-byte enum AWO `[LEB count][nil bitset][compacted value bits]`.
-def decode_enum_bit_opt_list[bits: Int](buf: Span[UInt8, _], at: Int) raises -> List[Optional[UInt8]]:
+def decode_enum_bit_opt_list[E: RawEnum, bits: Int](buf: Span[UInt8, _], at: Int) raises -> List[Optional[E]]:
     var c = read_leb(buf, at)
     var count = Int(c[0])
     var nil_s = at + c[1]
     var val_s = nil_s + (count + 7) // 8
     var per_byte = 8 // bits
     var mask = UInt8((1 << bits) - 1)
-    var out = List[Optional[UInt8]]()
+    var out = List[Optional[E]]()
     var ci = 0
     _bounds(buf, nil_s, (count + 7) // 8)   # nil bitset only; compacted value bits stay checked
     var bp = buf.unsafe_ptr()
@@ -723,23 +730,23 @@ def decode_enum_bit_opt_list[bits: Int](buf: Span[UInt8, _], at: Int) raises -> 
         if (bp[unsafe_offset=nil_s + (i >> 3)] >> UInt8(i & 7)) & 1 == 1:
             out.append(None); continue
         var byte = read_u8(buf, val_s + ci // per_byte)
-        out.append((byte >> UInt8((ci % per_byte) * bits)) & mask); ci += 1
+        out.append(E.from_raw((byte >> UInt8((ci % per_byte) * bits)) & mask)); ci += 1
     return out^
 
 
 # Packed byte-aligned enum AWO `[LEB count][nil bitset][present LEB rawValues]`.
-def decode_packed_enum_raw_opt_list[dt: DType](buf: Span[UInt8, _], at: Int) raises -> List[Optional[Scalar[dt]]]:
+def decode_packed_enum_raw_opt_list[E: RawEnum](buf: Span[UInt8, _], at: Int) raises -> List[Optional[E]]:
     var c = read_leb(buf, at)
     var count = Int(c[0])
     var nil_s = at + c[1]
     var p = nil_s + (count + 7) // 8
-    var out = List[Optional[Scalar[dt]]]()
+    var out = List[Optional[E]]()
     _bounds(buf, nil_s, p - nil_s)
     var bp = buf.unsafe_ptr()
     for i in range(count):
         if (bp[unsafe_offset=nil_s + (i >> 3)] >> UInt8(i & 7)) & 1 == 1:
             out.append(None); continue
-        var v = read_leb(buf, p); out.append(Scalar[dt](v[0])); p += v[1]
+        var v = read_leb(buf, p); out.append(E.from_raw(v[0])); p += v[1]
     return out^
 
 
@@ -778,12 +785,26 @@ def decode_data_opt_list(buf: Span[UInt8, _], at: Int) raises -> List[Optional[L
     return out^
 
 
+# A union's type id as read from the wire. It SATURATES: cut to fewer bits, a newer writer's id 258
+# would read as variant 2. 32 bits, not 64: measurably cheaper in a `{Union}View` (spec/52 §10).
+@always_inline
+def union_type_id(id: UInt64) -> UInt32:
+    return UInt32(min(id, UInt64(UInt32.max)))
+
+
 # Packed union header `[LEB (typeId<<3)|code][payload]` (07 §8). Returns
 # (payload_pos, tag, code): tag = raw>>3, code = raw&7 (payload size class:
 # 0 LEB · 1/2/3/4 = 1/2/4/8 raw bytes · 5 packed-float · 6 len-prefixed block).
-def packed_union_header(buf: Span[UInt8, _], at: Int) raises -> Tuple[Int, UInt8, UInt8]:
+# With a `capacity`, an id at or above it raises (spec/05: an incompatible schema).
+def packed_union_header[capacity: UInt32 = UInt32.max](
+    buf: Span[UInt8, _], at: Int
+) raises -> Tuple[Int, UInt32, UInt8]:
     var r = read_leb(buf, at)
-    return (at + r[1], UInt8((r[0] >> 3) & 0xFF), UInt8(r[0] & 7))
+    var id = union_type_id(r[0] >> 3)
+    comptime if capacity != UInt32.max:
+        if id >= capacity:
+            raise Error("invalidUnionTag")
+    return (at + r[1], id, UInt8(r[0] & 7))
 
 
 # Byte size of a packed-union payload after its header, from the 3-bit `code`.
@@ -855,9 +876,15 @@ def raw_embedded_root(buf: Span[UInt8, _], pos: Int, has_pad: Bool) raises -> In
 # are only needed by the frozen forward-walk, not the reader (each variant reader
 # self-describes its payload width). Used by a `{Union}View` and by nested-union
 # variant getters. Mirrors the header decode in read{Union}At (dagr_reader.ts).
-def union_header(buf: Span[UInt8, _], pos: Int) raises -> Tuple[Int, UInt8]:
+def union_header[capacity: UInt32 = UInt32.max](
+    buf: Span[UInt8, _], pos: Int
+) raises -> Tuple[Int, UInt32]:
     var r = read_leb(buf, pos)
-    return (pos + r[1], UInt8(r[0] >> 2))
+    var id = union_type_id(r[0] >> 2)
+    comptime if capacity != UInt32.max:
+        if id >= capacity:
+            raise Error("invalidUnionTag")
+    return (pos + r[1], id)
 
 
 # Signed (ZigZag) V62 pointer. Mirrors readZigZagV62 in the runtime.
@@ -874,17 +901,17 @@ def union_slot_bytes(buf: Span[UInt8, _], at: Int) raises -> Int:
 
 
 # Length-prefixed utf8 / data ([LEB count][bytes]). ALLOCATION-FREE: both return a
-# BORROWED view over the buffer (plan §8.8b) — `StringSlice[o]` / `Span[UInt8, o]` —
+# BORROWED view over the buffer (plan §8.8b) — `StringSpan[o]` / `Span[UInt8, o]` —
 # plus the byte count so inline callers can advance (forward-pointer callers ignore
 # it). Owning is opt-in at the call site: `String(slice)` / a `List` copy — that is
 # where a heap allocation is paid, never here. The origin `o` is threaded so the
 # view's lifetime is tied to the input buffer.
-def read_utf8[o: ImmOrigin](buf: Span[UInt8, o], at: Int) raises -> Tuple[StringSlice[o], Int]:
+def read_utf8[o: ImmOrigin](buf: Span[UInt8, o], at: Int) raises -> Tuple[StringSpan[o], Int]:
     var r = read_leb(buf, at)
     var length = Int(r[0])
     var start = at + r[1]
     _bounds(buf, start, length)   # a hostile length may be negative as an Int, or wrap a sum
-    return (StringSlice(unsafe_from_utf8=buf[start : start + length]), r[1] + length)
+    return (StringSpan(unsafe_from_utf8=buf[start : start + length]), r[1] + length)
 
 
 def read_data[o: ImmOrigin](buf: Span[UInt8, o], at: Int) raises -> Tuple[Span[UInt8, o], Int]:
@@ -1004,10 +1031,9 @@ struct BoolArray[o: ImmOrigin](Copyable, Movable, ImplicitlyCopyable, Sized):
 
 # Sub-byte enum array: `[LEB count][packed bits]` — element i's raw value occupies
 # `bits` bits (1/2/4) at bit `(i % perByte) * bits` of byte `base + i // perByte`.
-# `base` = the packed-bits start. Byte-aligned enum arrays (bits = None) reuse
-# NumArray with the backing-int DType instead. Sub-byte raw values fit in a UInt8.
+# `base` = the packed-bits start.
 @fieldwise_init
-struct EnumBitArray[o: ImmOrigin, bits: Int](Copyable, Movable, ImplicitlyCopyable, Sized):
+struct EnumBitArray[o: ImmOrigin, E: RawEnum, bits: Int](Copyable, Movable, ImplicitlyCopyable, Sized):
     var buf: Span[UInt8, Self.o]
     var base: Int
     var count: Int
@@ -1015,14 +1041,41 @@ struct EnumBitArray[o: ImmOrigin, bits: Int](Copyable, Movable, ImplicitlyCopyab
     def __len__(self) -> Int:
         return self.count
 
-    def get(self, i: Int) raises -> UInt8:
+    def get(self, i: Int) raises -> Self.E:
         if i < 0 or i >= self.count:
             raise Error("array index out of range")
         var per_byte = 8 // Self.bits
         var byte = self.buf.unsafe_ptr()[unsafe_offset=self.base + i // per_byte]
         var shift = UInt8((i % per_byte) * Self.bits)
         var mask = UInt8((1 << Self.bits) - 1)
-        return (byte >> shift) & mask
+        return Self.E.from_raw((byte >> shift) & mask)
+
+    def to_list(self) raises -> List[Self.E]:
+        var out = List[Self.E](capacity=self.count)
+        for i in range(self.count):
+            out.append(self.get(i))
+        return out^
+
+
+# Byte-aligned enum array: a `NumArray` of the raw values, each checked as it is read.
+@fieldwise_init
+struct EnumArray[o: ImmOrigin, E: RawEnum, dt: DType, width: Int](Copyable, Movable, ImplicitlyCopyable, Sized):
+    var raw: NumArray[Self.o, Self.dt, Self.width]
+
+    def __init__(out self, buf: Span[UInt8, Self.o], base: Int, count: Int):
+        self.raw = NumArray[Self.o, Self.dt, Self.width](buf, base, count)
+
+    def __len__(self) -> Int:
+        return self.raw.count
+
+    def get(self, i: Int) raises -> Self.E:
+        return Self.E.from_raw(self.raw.get(i))
+
+    def to_list(self) raises -> List[Self.E]:
+        var out = List[Self.E](capacity=len(self))
+        for i in range(len(self)):
+            out.append(self.get(i))
+        return out^
 
 
 # ── arrayWithOptionals (AWO) accessors — element-`Optional`, UNCOMPACTED ──────
@@ -1075,7 +1128,7 @@ struct BoolOptArray[o: ImmOrigin](Copyable, Movable, ImplicitlyCopyable, Sized):
 # Sub-byte enum AWO: `[LEB count][nil bitset][value bitset]`, value bits indexed by
 # i (UNCOMPACTED — regular/frozen). `bits` = 1/2/4.
 @fieldwise_init
-struct EnumBitOptArray[o: ImmOrigin, bits: Int](Copyable, Movable, ImplicitlyCopyable, Sized):
+struct EnumBitOptArray[o: ImmOrigin, E: RawEnum, bits: Int](Copyable, Movable, ImplicitlyCopyable, Sized):
     var buf: Span[UInt8, Self.o]
     var base_nil: Int
     var base_val: Int   # value payload start (= base_nil + ceil(count/8))
@@ -1084,7 +1137,7 @@ struct EnumBitOptArray[o: ImmOrigin, bits: Int](Copyable, Movable, ImplicitlyCop
     def __len__(self) -> Int:
         return self.count
 
-    def get(self, i: Int) raises -> Optional[UInt8]:
+    def get(self, i: Int) raises -> Optional[Self.E]:
         if i < 0 or i >= self.count:
             raise Error("array index out of range")
         if (self.buf.unsafe_ptr()[unsafe_offset=self.base_nil + (i >> 3)] >> UInt8(i & 7)) & 1:
@@ -1093,7 +1146,37 @@ struct EnumBitOptArray[o: ImmOrigin, bits: Int](Copyable, Movable, ImplicitlyCop
         var byte = self.buf.unsafe_ptr()[unsafe_offset=self.base_val + i // per_byte]
         var shift = UInt8((i % per_byte) * Self.bits)
         var mask = UInt8((1 << Self.bits) - 1)
-        return (byte >> shift) & mask
+        return Self.E.from_raw((byte >> shift) & mask)
+
+    def to_list(self) raises -> List[Optional[Self.E]]:
+        var out = List[Optional[Self.E]](capacity=self.count)
+        for i in range(self.count):
+            out.append(self.get(i))
+        return out^
+
+
+# Byte-aligned enum AWO: a `NumOptArray` of the raw values, each present one checked.
+@fieldwise_init
+struct EnumOptArray[o: ImmOrigin, E: RawEnum, dt: DType, width: Int](Copyable, Movable, ImplicitlyCopyable, Sized):
+    var raw: NumOptArray[Self.o, Self.dt, Self.width]
+
+    def __init__(out self, buf: Span[UInt8, Self.o], base_nil: Int, base_data: Int, count: Int):
+        self.raw = NumOptArray[Self.o, Self.dt, Self.width](buf, base_nil, base_data, count)
+
+    def __len__(self) -> Int:
+        return self.raw.count
+
+    def get(self, i: Int) raises -> Optional[Self.E]:
+        var r = self.raw.get(i)
+        if not r:
+            return None
+        return Self.E.from_raw(r.value())
+
+    def to_list(self) raises -> List[Optional[Self.E]]:
+        var out = List[Optional[Self.E]](capacity=len(self))
+        for i in range(len(self)):
+            out.append(self.get(i))
+        return out^
 
 
 # Unsigned `es`-byte little-endian slot read (pointer-table array slots). utf8/data
@@ -1186,7 +1269,7 @@ struct Utf8Array[o: ImmOrigin](Copyable, Movable, ImplicitlyCopyable, Sized):
         var ro = read_rel_offset_u(self.buf, self.table_base + i * self.es, self.es)
         return self.base + ro - 1  # required array: slot is never 0
 
-    def get_slice(self, i: Int) raises -> StringSlice[Self.o]:
+    def get_slice(self, i: Int) raises -> StringSpan[Self.o]:
         return read_utf8(self.buf, self._elem_pos(i))[0]
 
     def get(self, i: Int) raises -> String:
@@ -1206,7 +1289,7 @@ struct Utf8OptArray[o: ImmOrigin](Copyable, Movable, ImplicitlyCopyable, Sized):
     def __len__(self) -> Int:
         return self.count
 
-    def get_slice(self, i: Int) raises -> Optional[StringSlice[Self.o]]:
+    def get_slice(self, i: Int) raises -> Optional[StringSpan[Self.o]]:
         if i < 0 or i >= self.count:
             raise Error("array index out of range")
         var ro = read_rel_offset_u(self.buf, self.table_base + i * self.es, self.es)
@@ -1302,7 +1385,7 @@ def valid_utf8(b: Span[UInt8, _]) -> Bool:
         if c < 0x80:
             i += 1
             continue
-        var ln = 0
+        var ln: Int
         var lo = UInt8(0x80)
         var hi = UInt8(0xBF)
         if c >= 0xC2 and c <= 0xDF:

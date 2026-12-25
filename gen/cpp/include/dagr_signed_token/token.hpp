@@ -41,7 +41,7 @@ class JsonPackedView {
     return h.payload == dagr::npos ? JsonPackedView() : JsonPackedView(buf, h.payload, h.tag, h.code);
   }
 
-  constexpr JsonTag tag() const noexcept { return static_cast<JsonTag>(tag_); }
+  constexpr JsonTag tag() const noexcept { return static_cast<JsonTag>(tag_ < 16u ? tag_ : 0xffffffffu); }
 
   std::optional<std::string_view> string() const noexcept;
   std::optional<double> number() const noexcept;

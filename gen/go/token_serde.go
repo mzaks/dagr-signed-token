@@ -51,7 +51,7 @@ func applyUnionPackedJSON(u JSONValue, b *dagr.Builder) dagr.PackedUnionHdr {
 		storeUnionArrJSONPacked(u.Array(), b, true)
 		return dagr.PackedUnionHdr{ID: 3, Code: 6}
 	case JSONTagObject:
-		dagr.StorePackedNodeArrayPlain(b, u.Object(), func(b *dagr.Builder, v JSONMember) { storeJSONMember(v, b) })
+		dagr.StorePackedNodeArrayPlain(b, u.Object(), func(b *dagr.Builder, v JSONMember) { inlineJSONMember(v, b) })
 		return dagr.PackedUnionHdr{ID: 4, Code: 6}
 	case JSONTagData:
 		b.StoreData(u.Data())
@@ -106,6 +106,10 @@ func storeClaims(n Claims, b *dagr.Builder) dagr.NodeStoreRef {
 	if d, ok := b.Stored(n.key()); ok {
 		return dagr.NodeStoreRef{Off: d}
 	}
+	return inlineClaims(n, b)
+}
+
+func inlineClaims(n Claims, b *dagr.Builder) dagr.NodeStoreRef {
 	before := b.Cursor()
 	var raw [2]bool
 	if x6, ok := n.Custom(); ok {
@@ -173,6 +177,10 @@ func storeJSONMember(n JSONMember, b *dagr.Builder) dagr.NodeStoreRef {
 	if d, ok := b.Stored(n.key()); ok {
 		return dagr.NodeStoreRef{Off: d}
 	}
+	return inlineJSONMember(n, b)
+}
+
+func inlineJSONMember(n JSONMember, b *dagr.Builder) dagr.NodeStoreRef {
 	before := b.Cursor()
 	if x1, ok := n.Value(); ok {
 		storeUnionJSONPacked(x1, b)

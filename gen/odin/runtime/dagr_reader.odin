@@ -363,12 +363,16 @@ decode_packed_bf16 :: proc(buf: []u8, at: int) -> (f32, int) {
 	}
 }
 
+// A union's type id as read. One past a byte is 255, never cut to a variant it is not (a newer
+// writer's 258 would read as variant 2).
+union_type_id :: #force_inline proc(id: u64) -> u8 { return u8(min(id, 255)) }
+
 // Packed union header `[LEB (typeId<<3)|code][payload]` (07 §8). Returns
 // (payload_pos, tag, code): code = payload size class — 0 LEB · 1/2/3/4 = 1/2/4/8 raw
 // bytes · 5 packed-float · 6 len-prefixed block (utf8/data/array/nested node|union).
 packed_union_header :: proc(buf: []u8, at: int) -> (vp: int, tag: u8, code: u8) {
 	r, b := read_leb(buf, at)
-	return at + b, u8((r >> 3) & 0xFF), u8(r & 7)
+	return at + b, union_type_id(r >> 3), u8(r & 7)
 }
 
 // An unsigned integer payload of a packed union, decoded BY ITS HEADER CODE: 0 = a LEB,
@@ -482,7 +486,7 @@ read_data :: proc(buf: []u8, at: int) -> ([]u8, int) {
 // each variant reader self-describes its payload width.
 union_header :: proc(buf: []u8, pos: int) -> (vp: int, tag: u8) {
 	r, b := read_leb(buf, pos)
-	return pos + b, u8(r >> 2)
+	return pos + b, union_type_id(r >> 2)
 }
 
 // Root node absolute offset from the framing word (bit0 = custom-header flag).

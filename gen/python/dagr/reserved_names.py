@@ -434,6 +434,34 @@ def typescript_name_collisions(node_types):
     return msgs
 
 
+def mojo_name_collisions(node_types):
+    """Messages for schema names that land on ONE Mojo identifier in the same struct.
+
+    Mojo quotes keywords and gives a name that meets a generated member a trailing underscore
+    (`dagr/codegen/mojo/naming.py`), so nothing is reserved outright. What stays ambiguous is two
+    names with one mapping: `fooBar` beside `foo_bar`, or `copy` beside `copy_`."""
+    from dagr.dsl import Enum, Node, UnionType
+    from dagr.codegen.mojo.naming import case, member, variant
+    msgs: list[str] = []
+    for nt in node_types:
+        if isinstance(nt, Node):
+            kind, pairs = "field", [(f.name, member(f.name)) for f in nt.fields]
+        elif isinstance(nt, Enum):
+            kind, pairs = "enum case", [(c, case(c)) for c in nt.cases.values()]
+        elif isinstance(nt, UnionType):
+            # the getter keeps the label's spelling, the `{U}Tag` constant is snake_case
+            kind, pairs = "union label", [(l, case(variant(l))) for l, _ in nt.types]
+        else:
+            continue
+        seen: dict[str, str] = {}
+        for name, mapped in pairs:
+            if mapped in seen:
+                msgs.append(f"[mojo] {kind}s {nt.name}.{seen[mapped]} and {nt.name}.{name} both "
+                            f"become {mapped!r} — rename one")
+            seen.setdefault(mapped, name)
+    return msgs
+
+
 def go_name_collisions(node_types):
     """Messages for two schema names that land on ONE top-level Go identifier.
 

@@ -634,18 +634,23 @@ inline F32Read decode_packed_f16(Bytes b, std::size_t at) noexcept {
 
 inline F32Read decode_packed_bf16(Bytes b, std::size_t at) noexcept { return decode_packed_f16(b, at); }
 
+/// A union's type id as read: 32 bits, saturated.
+constexpr std::uint32_t union_type_id(std::uint64_t id) noexcept {
+  return id < 0xffffffffu ? static_cast<std::uint32_t>(id) : 0xffffffffu;
+}
+
 /// `[LEB (typeId<<3)|code]` at `at`. code: 0 LEB · 1/2/3/4 = 1/2/4/8 raw bytes ·
 /// 5 packed float · 6 len-prefixed block. `payload == npos` when unreadable.
 struct PackedUnionHeader {
   std::size_t payload;
-  std::uint8_t tag;
+  std::uint32_t tag;     // saturated: an id is never cut to a variant it is not
   std::uint8_t code;
 };
 
 inline PackedUnionHeader packed_union_header(Bytes b, std::size_t at) noexcept {
   const Varint r = read_leb(b, at);
   if (r.len == 0) return PackedUnionHeader{npos, 0, 0};
-  return PackedUnionHeader{at + r.len, static_cast<std::uint8_t>((r.value >> 3) & 0xffu),
+  return PackedUnionHeader{at + r.len, union_type_id(r.value >> 3),
                            static_cast<std::uint8_t>(r.value & 7u)};
 }
 
@@ -672,13 +677,13 @@ inline std::size_t packed_union_payload_bytes(Bytes b, std::size_t ep, unsigned 
 /// unreadable.
 struct UnionHeader {
   std::size_t payload;
-  std::uint8_t tag;
+  std::uint32_t tag;     // saturated: an id is never cut to a variant it is not
 };
 
 inline UnionHeader union_header(Bytes b, std::size_t pos) noexcept {
   const Varint r = read_leb(b, pos);
   if (r.len == 0) return UnionHeader{npos, 0};
-  return UnionHeader{pos + r.len, static_cast<std::uint8_t>(r.value >> 2)};
+  return UnionHeader{pos + r.len, union_type_id(r.value >> 2)};
 }
 
 /// Total size of a union field slot `[LEB (tag<<2)|wc][1<<wc]` (advances a frozen walk);

@@ -476,6 +476,10 @@ func DecodePackedBf16(buf []byte, at int) (float32, int) {
 	return DecodePackedF16(buf, at)
 }
 
+// UnionTypeID is a union's type id as read. One past a byte is 255, never cut to a variant it is not
+// (a newer writer's 258 would read as variant 2).
+func UnionTypeID(id uint64) uint8 { return uint8(min(id, 255)) }
+
 // PackedUnionHeader parses `[LEB (typeId<<3)|code]` at `at`, returning
 // (payloadPos, tag, code). code: 0 LEB · 1/2/3/4 = 1/2/4/8 raw bytes · 5 packed
 // float · 6 len-prefixed block.
@@ -484,7 +488,7 @@ func PackedUnionHeader(buf []byte, at int) (int, uint8, uint8) {
 	if r >= 0x80 {
 		r, b = ReadLEB(buf, at)
 	}
-	return at + b, uint8((r >> 3) & 0xFF), uint8(r & 7)
+	return at + b, UnionTypeID(r >> 3), uint8(r & 7)
 }
 
 // PackedUnionPayloadBytes is the byte size of a packed-union payload after its header.
@@ -539,7 +543,7 @@ func PackedUnionUint(buf []byte, at int, code int) uint64 {
 // returning (payloadPos, tag).
 func UnionHeader(buf []byte, pos int) (int, uint8) {
 	r, b := ReadLEB(buf, pos)
-	return pos + b, uint8(r >> 2)
+	return pos + b, UnionTypeID(r >> 2)
 }
 
 // UnionSlotBytes is the total size of a union field slot `[LEB (tag<<2)|wc][1<<wc]`

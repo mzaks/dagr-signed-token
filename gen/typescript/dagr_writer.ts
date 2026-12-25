@@ -443,8 +443,11 @@ export class Builder {
         bs[Math.floor(idx / perByte)] |= (tid & mask) << ((idx % perByte) * bp);
       }
       this.storeBytes(bs);
-    } else {                                                  // one byte per typeId
-      for (const a of applied) this.storeU8(a ? a.tid : 0);
+    } else {                                                  // 1, 2 or 4 bytes per typeId, by capacity
+      for (const a of applied) {
+        const tid = a ? a.tid : 0;
+        if (bp === 8) this.storeU8(tid); else if (bp === 16) this.storeU16(tid); else this.storeU32(tid);
+      }
     }
     return this.storeLEB(count * 4 + wc);
   }

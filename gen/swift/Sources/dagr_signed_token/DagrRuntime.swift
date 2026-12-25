@@ -81,10 +81,11 @@ public enum DagrError: Error, Equatable {
 
 public protocol ArenaEnum: ArenaGraphStorable {
     var value: UInt64 { get }
-    var byteWidth: ByteWidth { get }
+    static var byteWidth: ByteWidth { get }
 }
 
 extension ArenaEnum {
+    public var byteWidth: ByteWidth { Self.byteWidth }
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         switch byteWidth {
         case .eighth, .quarter, .half, .one:
@@ -119,8 +120,16 @@ extension Optional: OptionalType {
 }
 
 // Marker protocol so Array.store(with:) can detect [ArenaEnum?] via type system.
-public protocol ArenaOptEnum {}
-extension Optional: ArenaOptEnum where Wrapped: ArenaEnum {}
+// The width comes from the type: an array of nils has no element to ask.
+public protocol ArenaOptEnum { static var wrappedByteWidth: ByteWidth { get } }
+extension Optional: ArenaOptEnum where Wrapped: ArenaEnum {
+    public static var wrappedByteWidth: ByteWidth { Wrapped.byteWidth }
+}
+// The same for [ArenaUnion?].
+public protocol ArenaOptUnion { static var wrappedUnionByteWidth: ByteWidth { get } }
+extension Optional: ArenaOptUnion where Wrapped: ArenaUnion {
+    public static var wrappedUnionByteWidth: ByteWidth { Wrapped.byteWidth }
+}
 
 public enum ArenaAppliedUnionType {
     case value(value: UInt64, id: UInt64, width: ByteWidth)
@@ -201,7 +210,10 @@ public protocol ArenaUnion: ArenaGraphStorable {
     func apply(builder: any ArenaBuilder) throws -> ArenaAppliedUnionType
     func applyPacked(builder: any ArenaBuilder) throws -> PackedStoreResult
     var typeId: UInt64 { get }
-    var byteWidth: ByteWidth { get }
+    static var byteWidth: ByteWidth { get }
+}
+extension ArenaUnion {
+    public var byteWidth: ByteWidth { Self.byteWidth }
 }
 
 fileprivate func _unionByteCountToWC(_ n: Int) -> Int {
@@ -280,7 +292,8 @@ public protocol ArenaBuilder {
     func beginStoring(nodeId: ArenaCycleIdntifier) throws -> BufferOffset?
     func finishStoring(nodeId: ArenaCycleIdntifier, offset: BufferOffset) throws
     func beginPackedStoring(nodeId: ArenaCycleIdntifier) throws -> BufferOffset
-    func finishPackedStoring(nodeId: ArenaCycleIdntifier) -> PackedStoreResult
+    /// `declaredPacked`: the node's one encoding is this one, so a regular parent may point at it.
+    func finishPackedStoring(nodeId: ArenaCycleIdntifier, declaredPacked: Bool) -> PackedStoreResult
 }
 
 // ── DataArenaBuilder ──────────────────────────────────────────────────────────
@@ -490,8 +503,9 @@ public final class DataArenaBuilder: ArenaBuilder {
         packedInProgress.insert(nodeId)
         return cursor
     }
-    public func finishPackedStoring(nodeId: ArenaCycleIdntifier) -> PackedStoreResult {
+    public func finishPackedStoring(nodeId: ArenaCycleIdntifier, declaredPacked: Bool) -> PackedStoreResult {
         packedInProgress.remove(nodeId)
+        if declaredPacked { structLookup[nodeId] = cursor }
         return .raw(0)  // packed node is always .raw variable-size
     }
 
@@ -792,9 +806,8 @@ extension Array: ArenaGraphStorable {
                 return .raw(0)
             }
             var bitSetNil = [UInt8](repeating: 0, count: (count >> 3) + ((count & 7) > 0 ? 1 : 0))
-            if Element.self is (any ArenaOptEnum.Type) {
-                let _firstE = self.lazy.compactMap({ ($0 as? any OptionalType)?.optional as? any ArenaEnum }).first
-                let _bw = _firstE?.byteWidth ?? .one
+            if let _optEnum = Element.self as? any ArenaOptEnum.Type {
+                let _bw = _optEnum.wrappedByteWidth
                 switch _bw {
                 case .eighth, .quarter, .half:
                     let _bpe: Int = _bw == .eighth ? 1 : (_bw == .quarter ? 2 : 4)
@@ -832,7 +845,7 @@ extension Array: ArenaGraphStorable {
                     }
                     try builder.store(inline: bitSetNil)
                 }
-            } else if let _ = self.first(where: { $0 is any ArenaUnion }) {
+            } else if Element.self is (any ArenaOptUnion.Type) {
                 // Two-section layout: payloads first, then hdr_sect_size LEB, then headers, then bitSetNil
                 var _codes = [Int]()
                 var _tids = [UInt64]()
@@ -851,7 +864,8 @@ extension Array: ArenaGraphStorable {
                 }
                 _ = try builder.storeAsLEB(value: builder.cursor.value - _hdrBefore)
                 try builder.store(inline: bitSetNil)
-            } else if let _ = self.first(where: { $0 is any ArenaGraphStorable }) {
+            } else {
+                // whatever the elements are: an array of nils keeps its nil bitset (and its tag)
                 let _needsEnc = Element.self == UInt16?.self || Element.self == Int16?.self ||
                                 Element.self == UInt32?.self || Element.self == Int32?.self ||
                                 Element.self == UInt64?.self || Element.self == Int64?.self
@@ -981,7 +995,7 @@ extension Array: ArenaGraphStorable {
             if Element.self is (any ArenaOptEnum.Type) {
                 return try _storeOptionalEnumArray(with: builder)
             }
-            if let _ = self.first(where: { $0 is any ArenaUnion }) {
+            if Element.self is (any ArenaOptUnion.Type) {
                 return try _storeOptionalUnionArray(with: builder)
             }
             return try _storeOptionalGraphStorable(with: builder)
@@ -1106,8 +1120,7 @@ extension Array: ArenaGraphStorable {
     }
     private func _storeOptionalEnumArray(with builder: any ArenaBuilder) throws -> BufferOffset {
         let n = count
-        let firstEnum = self.lazy.compactMap({ ($0 as? any OptionalType)?.optional as? any ArenaEnum }).first
-        let bw: ByteWidth = firstEnum?.byteWidth ?? .one
+        let bw: ByteWidth = (Element.self as? any ArenaOptEnum.Type)?.wrappedByteWidth ?? .one
         let bsnLen = (n + 7) >> 3
         var bitSetNil = [UInt8](repeating: 0, count: bsnLen)
         switch bw {
@@ -1211,11 +1224,10 @@ extension Array: ArenaGraphStorable {
     }
     private func _storeOptionalUnionArray(with builder: any ArenaBuilder) throws -> BufferOffset {
         var widthCode = 0
-        var byteWidth: ByteWidth = .one
+        let byteWidth: ByteWidth = (Element.self as? any ArenaOptUnion.Type)?.wrappedUnionByteWidth ?? .one
         var bitSetNil = [UInt8](repeating: 0, count: (count >> 3) + ((count & 7) > 0 ? 1 : 0))
         let rawApplied: [ArenaAppliedUnionType?] = try reversed().map { el -> ArenaAppliedUnionType? in
             guard let u = el as? any ArenaUnion else { return nil }
-            byteWidth = u.byteWidth
             return try u.apply(builder: builder)
         }
         let contentEnd = builder.cursor
@@ -1256,10 +1268,9 @@ extension Array: ArenaGraphStorable {
     }
     private func _storeUnionArray(with builder: any ArenaBuilder) throws -> BufferOffset {
         var widthCode = 0
-        var byteWidth: ByteWidth = .one
+        let byteWidth: ByteWidth = (Element.self as? any ArenaUnion.Type)?.byteWidth ?? .one
         let rawApplied: [ArenaAppliedUnionType?] = try reversed().map { el -> ArenaAppliedUnionType? in
             guard let u = el as? any ArenaUnion else { return nil }
-            byteWidth = u.byteWidth
             return try u.apply(builder: builder)
         }
         let contentEnd = builder.cursor

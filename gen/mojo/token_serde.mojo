@@ -53,7 +53,7 @@ struct JwsAccessor[o: ImmOrigin](Copyable, Movable, ImplicitlyCopyable):
         var payload = self._p0 + t[1]
         return String(read_utf8(self.buf, payload)[0])
 
-    def algorithm_view(self) raises -> StringSlice[Self.o]:
+    def algorithm_view(self) raises -> StringSpan[Self.o]:
         if self._p0 < 0:
             raise Error("missing required field algorithm")
         var t = read_leb(self.buf, self._p0)
@@ -176,52 +176,52 @@ def _nid(tid: Int, idx: Int) -> UInt64:
 
 
 def _apply_union_json[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenArena, uh: Json[o]) raises -> USlot:
-    var _t = uh.tag().raw
-    if _t == UInt8(0):
-        return USlot(0, b.store_utf8(uh.string(), True), nil_ref())
-    elif _t == UInt8(1):
-        return USlot(1, 0, nil_ref())
-    elif _t == UInt8(2):
-        return USlot(2, 0, nil_ref())
-    elif _t == UInt8(3):
-        var _va3 = uh.array()
-        var _voff3 = -1
-        var _apu3 = List[UArrElem]()
-        for _ku3 in range(len(_va3) - 1, -1, -1):
-            var _eu3 = _va3[_ku3]
-            if _eu3:
-                _apu3.append(_apply_union_arr_elem_json(b, a, _eu3.value()))
-            else:
-                _apu3.append(UArrElem(0, 0, 0, True))
-        _voff3 = b.store_union_array(len(_va3), _apu3, 4, True)
-        return USlot(3, _voff3, nil_ref())
-    elif _t == UInt8(4):
-        var _va4 = uh.object()
-        var _voff4 = -1
-        var _refsu4 = b.take_refs()
-        for _ku4 in range(len(_va4) - 1, -1, -1):
-            _refsu4.append(_store_json_member(b, a, _va4[_ku4]))
-        _voff4 = b.store_node_ref_array(_refsu4)
-        b.return_refs(_refsu4^)
-        return USlot(4, _voff4, nil_ref())
-    elif _t == UInt8(5):
-        return USlot(5, b.store_data(uh.data()), nil_ref())
-    raise Error("bad union tag")
+    match uh._a[]._arr_json[uh._uidx]:
+        case .string(ref _uv):
+            return USlot(0, b.store_utf8(_uv, True), nil_ref())
+        case .number(_):
+            return USlot(1, 0, nil_ref())
+        case .bool(_):
+            return USlot(2, 0, nil_ref())
+        case .array(_):
+            var _va3 = uh.array()
+            var _voff3 = -1
+            var _apu3 = List[UArrElem]()
+            for _ku3 in range(len(_va3) - 1, -1, -1):
+                var _eu3 = _va3[_ku3]
+                if _eu3:
+                    _apu3.append(_apply_union_arr_elem_json(b, a, _eu3.value()))
+                else:
+                    _apu3.append(UArrElem(0, 0, 0, True))
+            _voff3 = b.store_union_array(len(_va3), _apu3, 4, True)
+            return USlot(3, _voff3, nil_ref())
+        case .object(_):
+            var _va4 = uh.object()
+            var _voff4 = -1
+            var _refsu4 = b.take_refs()
+            for _ku4 in range(len(_va4) - 1, -1, -1):
+                _refsu4.append(_store_json_member(b, a, _va4[_ku4]))
+            _voff4 = b.store_node_ref_array(_refsu4)
+            b.return_refs(_refsu4^)
+            return USlot(4, _voff4, nil_ref())
+        case .data(ref _uv):
+            return USlot(5, b.store_data(_uv), nil_ref())
 
 def _emit_uslot_json[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenArena, uh: Json[o], desc: USlot, nested: Bool) raises -> Int:
     var _before = b.cursor
-    if desc.tag == UInt8(0):
-        _ = b.store_forward_pointer(desc.off)
-    elif desc.tag == UInt8(1):
-        _ = b.store_f64(uh.number())
-    elif desc.tag == UInt8(2):
-        _ = b.store_u8(UInt8(1) if uh.bool() else UInt8(0))
-    elif desc.tag == UInt8(3):
-        _ = b.store_forward_pointer(desc.off)
-    elif desc.tag == UInt8(4):
-        _ = b.store_forward_pointer(desc.off)
-    elif desc.tag == UInt8(5):
-        _ = b.store_forward_pointer(desc.off)
+    match uh._a[]._arr_json[uh._uidx]:
+        case .string(_):
+            _ = b.store_forward_pointer(desc.off)
+        case .number(ref _uv):
+            _ = b.store_f64(_uv)
+        case .bool(ref _uv):
+            _ = b.store_u8(UInt8(1) if _uv else UInt8(0))
+        case .array(_):
+            _ = b.store_forward_pointer(desc.off)
+        case .object(_):
+            _ = b.store_forward_pointer(desc.off)
+        case .data(_):
+            _ = b.store_forward_pointer(desc.off)
     var _n = b.cursor - _before
     if nested:
         return b.store_leb(UInt64(desc.tag) << 2)
@@ -232,85 +232,84 @@ def _store_union_nested_json[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], 
     return _emit_uslot_json(b, a, uh, _d, True)
 
 def _apply_union_arr_elem_json[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenArena, uh: Json[o]) raises -> UArrElem:
-    var _t = uh.tag().raw
-    if _t == UInt8(0):
-        return UArrElem(1, UInt64(b.store_utf8(uh.string(), True)), 0, False)
-    elif _t == UInt8(1):
-        return UArrElem(0, UInt64(uh.number().to_bits()), 1, False)
-    elif _t == UInt8(2):
-        return UArrElem(0, ((UInt64(1) if uh.bool() else UInt64(0)) & 0xff), 2, False)
-    elif _t == UInt8(3):
-        var _vae3 = uh.array()
-        var _vaeoff3 = -1
-        var _ape3 = List[UArrElem]()
-        for _ke3 in range(len(_vae3) - 1, -1, -1):
-            var _ee3 = _vae3[_ke3]
-            if _ee3:
-                _ape3.append(_apply_union_arr_elem_json(b, a, _ee3.value()))
-            else:
-                _ape3.append(UArrElem(0, 0, 0, True))
-        _vaeoff3 = b.store_union_array(len(_vae3), _ape3, 4, True)
-        return UArrElem(1, UInt64(_vaeoff3), 3, False)
-    elif _t == UInt8(4):
-        var _vae4 = uh.object()
-        var _vaeoff4 = -1
-        var _refse4 = b.take_refs()
-        for _ke4 in range(len(_vae4) - 1, -1, -1):
-            _refse4.append(_store_json_member(b, a, _vae4[_ke4]))
-        _vaeoff4 = b.store_node_ref_array(_refse4)
-        b.return_refs(_refse4^)
-        return UArrElem(1, UInt64(_vaeoff4), 4, False)
-    elif _t == UInt8(5):
-        return UArrElem(1, UInt64(b.store_data(uh.data())), 5, False)
-    raise Error("bad union tag")
+    match uh._a[]._arr_json[uh._uidx]:
+        case .string(ref _uv):
+            return UArrElem(1, UInt64(b.store_utf8(_uv, True)), 0, False)
+        case .number(ref _uv):
+            return UArrElem(0, UInt64(_uv.to_bits()), 1, False)
+        case .bool(ref _uv):
+            return UArrElem(0, ((UInt64(1) if _uv else UInt64(0)) & 0xff), 2, False)
+        case .array(_):
+            var _vae3 = uh.array()
+            var _vaeoff3 = -1
+            var _ape3 = List[UArrElem]()
+            for _ke3 in range(len(_vae3) - 1, -1, -1):
+                var _ee3 = _vae3[_ke3]
+                if _ee3:
+                    _ape3.append(_apply_union_arr_elem_json(b, a, _ee3.value()))
+                else:
+                    _ape3.append(UArrElem(0, 0, 0, True))
+            _vaeoff3 = b.store_union_array(len(_vae3), _ape3, 4, True)
+            return UArrElem(1, UInt64(_vaeoff3), 3, False)
+        case .object(_):
+            var _vae4 = uh.object()
+            var _vaeoff4 = -1
+            var _refse4 = b.take_refs()
+            for _ke4 in range(len(_vae4) - 1, -1, -1):
+                _refse4.append(_store_json_member(b, a, _vae4[_ke4]))
+            _vaeoff4 = b.store_node_ref_array(_refse4)
+            b.return_refs(_refse4^)
+            return UArrElem(1, UInt64(_vaeoff4), 4, False)
+        case .data(ref _uv):
+            return UArrElem(1, UInt64(b.store_data(_uv)), 5, False)
 
 def _apply_union_packed_json[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenArena, uh: Json[o]) raises -> UInt64:
-    var _t = uh.tag().raw
-    if _t == UInt8(0):
-        _ = b.store_utf8(uh.string(), False)
-        return UInt64((0 << 3) | 6)
-    elif _t == UInt8(1):
-        var _rf = b.store_packed_float64(uh.number(), False)
-        return UInt64((1 << 3) | (4 if _rf else 5))
-    elif _t == UInt8(2):
-        _ = b.store_u8(UInt8(1) if uh.bool() else UInt8(0))
-        return UInt64((2 << 3) | 1)
-    elif _t == UInt8(3):
-        var _pa3 = uh.array()
-        var _pcb3 = b.cursor
-        var _ph3 = List[UInt64]()
-        var _pp3 = List[Bool]()
-        for _k3 in range(len(_pa3) - 1, -1, -1):
-            var _e3 = _pa3[_k3]
-            if _e3:
-                _ph3.append(_apply_union_packed_json(b, a, _e3.value()))
-                _pp3.append(True)
-            else:
-                _ph3.append(0)
-                _pp3.append(False)
-        _ = b.store_packed_union_array_frame(_ph3, _pp3, len(_pa3), True, _pcb3)
-        return UInt64((3 << 3) | 6)
-    elif _t == UInt8(4):
-        var _pa4 = uh.object()
-        var _pcb4 = b.cursor
-        for _k4 in range(len(_pa4) - 1, -1, -1):
-            _ = _store_json_member(b, a, _pa4[_k4])
-        _ = b.store_leb(UInt64(len(_pa4)))
-        _ = b.store_leb(UInt64(b.cursor - _pcb4))
-        return UInt64((4 << 3) | 6)
-    elif _t == UInt8(5):
-        _ = b.store_data(uh.data())
-        return UInt64((5 << 3) | 6)
-    raise Error("bad union tag")
+    match uh._a[]._arr_json[uh._uidx]:
+        case .string(ref _uv):
+            _ = b.store_utf8(_uv, False)
+            return UInt64((0 << 3) | 6)
+        case .number(ref _uv):
+            var _rf = b.store_packed_float64(_uv, False)
+            return UInt64((1 << 3) | (4 if _rf else 5))
+        case .bool(ref _uv):
+            _ = b.store_u8(UInt8(1) if _uv else UInt8(0))
+            return UInt64((2 << 3) | 1)
+        case .array(_):
+            var _pa3 = uh.array()
+            var _pcb3 = b.cursor
+            var _ph3 = List[UInt64]()
+            var _pp3 = List[Bool]()
+            for _k3 in range(len(_pa3) - 1, -1, -1):
+                var _e3 = _pa3[_k3]
+                if _e3:
+                    _ph3.append(_apply_union_packed_json(b, a, _e3.value()))
+                    _pp3.append(True)
+                else:
+                    _ph3.append(0)
+                    _pp3.append(False)
+            _ = b.store_packed_union_array_frame(_ph3, _pp3, len(_pa3), True, _pcb3)
+            return UInt64((3 << 3) | 6)
+        case .object(_):
+            var _pa4 = uh.object()
+            var _pcb4 = b.cursor
+            for _k4 in range(len(_pa4) - 1, -1, -1):
+                _ = _store_json_member[inline=True](b, a, _pa4[_k4])
+            _ = b.store_leb(UInt64(len(_pa4)))
+            _ = b.store_leb(UInt64(b.cursor - _pcb4))
+            return UInt64((4 << 3) | 6)
+        case .data(ref _uv):
+            _ = b.store_data(_uv)
+            return UInt64((5 << 3) | 6)
 
 def _store_union_packed_json[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenArena, uh: Json[o]) raises -> Int:
     return b.store_leb(_apply_union_packed_json(b, a, uh))
 
 
-def _store_claims[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenArena, h: Claims[o]) raises -> NodeStoreRef:
+def _store_claims[o: Origin[mut=False], //, inline: Bool = False](mut b: Builder[_VT_MAX], a: TokenArena, h: Claims[o]) raises -> NodeStoreRef:
     var _id = _nid(0, h._index())
-    if _id in b.struct_lookup:
-        return resolved_ref(b.struct_lookup[_id])
+    comptime if not inline:
+        if _id in b.struct_lookup:
+            return resolved_ref(b.struct_lookup[_id])
     var _before = b.cursor
     var _rawbits: UInt64 = 0
     var _pr0 = Bool(a._arr_claims[h._index()].subject)
@@ -362,10 +361,11 @@ def _store_claims[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenAre
     return resolved_ref(_o)
 
 
-def _store_json_member[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TokenArena, h: JsonMember[o]) raises -> NodeStoreRef:
+def _store_json_member[o: Origin[mut=False], //, inline: Bool = False](mut b: Builder[_VT_MAX], a: TokenArena, h: JsonMember[o]) raises -> NodeStoreRef:
     var _id = _nid(1, h._index())
-    if _id in b.struct_lookup:
-        return resolved_ref(b.struct_lookup[_id])
+    comptime if not inline:
+        if _id in b.struct_lookup:
+            return resolved_ref(b.struct_lookup[_id])
     var _before = b.cursor
     var _rawbits: UInt64 = 0
     var _pr1 = Bool(h.value())

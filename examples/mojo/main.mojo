@@ -13,7 +13,7 @@ from std.reflection import reflect
 from dagr_writer import Builder, NodeStoreRef, node_offset, resolved_ref, leb_length
 from token_arena import TokenArena
 from token_serde import Jws, JwsAccessor, serialize_claims_graph, serialize_claims_graph_with_header, _store_jws
-from token_direct import DirectClaims, DirectJson, DirectJsonMember, _Box, serialize_claims_graph_direct, serialize_claims_graph_with_header_direct
+from token_direct import DirectClaims, DirectJson, DirectJsonMember, serialize_claims_graph_direct, serialize_claims_graph_with_header_direct
 from token_reader import ClaimsAccessor, JsonPackedView, read_claims_root_with_header
 from dagr_reader import read_leb
 from crypto import Sha256, hmac_sha256_preimage   # sibling module: native HMAC-SHA256
@@ -70,8 +70,7 @@ def verify(buf: List[UInt8], secret: String, now: UInt64) raises -> String:
     # The generated `read_claims_root_with_header` decodes framing + packed header,
     # runs this gate, and only THEN hands back a lazy ClaimsAccessor — no hand-rolled
     # offset math, and it validates the framing bits we used to skip.
-    @parameter
-    def gate(hdr: JwsAccessor[ImmutAnyOrigin], root_off: Int, body: Span[UInt8, ImmutAnyOrigin]) raises:
+    def gate(hdr: JwsAccessor[ImmAnyOrigin], root_off: Int, body: Span[UInt8, ImmAnyOrigin]) raises {imm}:
         # Gate (verify-before-parse): pin algorithm, recompute HMAC. `hdr` is a lazy view —
         # only the fields we read are decoded (key_id is never touched).
         if hdr.algorithm_view() != "HS256":               # zero-alloc: compares a slice, no String
@@ -87,7 +86,7 @@ def verify(buf: List[UInt8], secret: String, now: UInt64) raises -> String:
         if not ok:
             raise Error("GATE (verify-before-parse)|BadSignature")
     try:
-        var c = read_claims_root_with_header[gate](Span(buf))
+        var c = read_claims_root_with_header(Span(buf), gate)
         # Post-decode over the now-trusted body — ZERO-ALLOC LAZY ACCESSOR, no restore.
         if now >= c.expires_at():
             return String("post-decode claim check|Expired")
@@ -98,7 +97,7 @@ def verify(buf: List[UInt8], secret: String, now: UInt64) raises -> String:
     except e:
         # Gate rejections carry a "STAGE|REASON" message; wrap any structural error.
         var m = String(e)
-        return m if m.find("|") >= 0 else String("GATE (verify-before-parse)|Malformed")
+        return m if m.find("|") else String("GATE (verify-before-parse)|Malformed")
 
 # Two lowercase hex digits for a byte (Json.data renders as 0x<hex>, JSON's superset).
 def _hex2(b: UInt8) -> String:
@@ -165,13 +164,13 @@ def _report(label: String, buf: List[UInt8]) raises:
 # ── Direct Graph Builder ("31 Direct Graph Builder.md"): arena-free value tree in ──
 def _build_direct(exp: UInt64) raises -> DirectClaims:
     var roles = DirectJson.array([
-        Optional(_Box(DirectJson.string(String("admin")))),
-        Optional(_Box(DirectJson.string(String("billing"))))])
+        Optional(DirectJson.string(String("admin"))),
+        Optional(DirectJson.string(String("billing")))])
     var members = List[DirectJsonMember]()
-    members.append(DirectJsonMember(String("tenant"), Optional(_Box(DirectJson.string(String("acme"))))))
-    members.append(DirectJsonMember(String("roles"), Optional(_Box(roles^))))
-    members.append(DirectJsonMember(String("mfa"), Optional(_Box(DirectJson.bool(True)))))
-    members.append(DirectJsonMember(String("fp"), Optional(_Box(DirectJson.data([UInt8(0xDE), UInt8(0xAD), UInt8(0xBE), UInt8(0xEF)])))))
+    members.append(DirectJsonMember(String("tenant"), Optional(DirectJson.string(String("acme")))))
+    members.append(DirectJsonMember(String("roles"), Optional(roles^)))
+    members.append(DirectJsonMember(String("mfa"), Optional(DirectJson.bool(True))))
+    members.append(DirectJsonMember(String("fp"), Optional(DirectJson.data([UInt8(0xDE), UInt8(0xAD), UInt8(0xBE), UInt8(0xEF)]))))
     var custom = DirectJson.object(members^)
     return DirectClaims(
         Optional[String](String("user-42")),
@@ -179,17 +178,16 @@ def _build_direct(exp: UInt64) raises -> DirectClaims:
         Optional[String](String("dagr-api")),
         NOW, exp,
         Optional[List[String]]([String("read:profile"), String("write:posts")]),
-        Optional(_Box(custom^)))
+        Optional(custom^))
 
 def mint_direct(alg: String, exp: UInt64) raises -> List[UInt8]:
     var n = _build_direct(exp)
     # Single pass: the serializer stores the body, then calls this gate over the body
     # bytes (in the same builder) to build the signed header — no re-serialize, no copy.
-    @parameter
-    def gate(root_off: Int, body: List[UInt8]) raises -> Jws:
+    def gate(root_off: Int, body: List[UInt8]) raises {imm} -> Jws:
         var sig = hmac_sha256_preimage(SECRET, root_off, Span(body))
         return Jws(alg, Optional[String](String(KID)), sig^)
-    return serialize_claims_graph_with_header_direct[gate](n^)
+    return serialize_claims_graph_with_header_direct(n^, gate)
 
 # ── Reflective Direct Builder: serialize a user's plain domain struct via comptime ──
 # reflection. `reflect[T].field_ref[i](obj)` borrows into `obj` (passed by `ref`, so alive
@@ -221,7 +219,7 @@ def _store_json_object_reflect[T: AnyType](mut b: Builder[1], ref obj: T) raises
     comptime for _r in range(N):
         comptime i = N - 1 - _r                      # members backward (matches _apply object)
         var _mb = b.cursor
-        comptime nm = reflect[T].field_at[i].name()
+        comptime nm = reflect[T].FieldAt[i].name()
         var _tw: UInt64 = 0
         comptime if nm == "String":
             _ = b.store_utf8(rebind[String](reflect[T].field_ref[i](obj)), False)
@@ -297,8 +295,7 @@ def mint_direct_reflect(alg: String, exp: UInt64) raises -> List[UInt8]:
     var _oo = Int(b.cursor - _off)
     var _body_len = Int(b.cursor)
     var _body = b.make_data()
-    @parameter
-    def gate(root_off: Int, body: List[UInt8]) raises -> Jws:
+    def gate(root_off: Int, body: List[UInt8]) raises {imm} -> Jws:
         var sig = hmac_sha256_preimage(SECRET, root_off, Span(body))
         return Jws(alg, Optional[String](String(KID)), sig^)
     var header = gate(_oo, _body)
@@ -313,7 +310,7 @@ def bench() raises:
     var n = 50000
     # Bench BOTH arena-free build paths (spec 31) against the zero-alloc lazy verify:
     #   reflect = comptime-reflection over a live domain struct (no intermediate tree)
-    #   tree    = DirectJson value tree (non-atomic _Box recursive union)
+    #   tree    = DirectJson value tree (a native recursive union)
     # Both are byte-identical to the arena mint (gated below); only build strategy differs.
     var tok = mint_direct_reflect(String("HS256"), EXP)
     var tok_tree = mint_direct(String("HS256"), EXP)
@@ -369,8 +366,7 @@ def profile() raises:
     var body = _tail(buf0, fr[1])
     var sink: UInt64 = 0
 
-    @parameter
-    def noop(hdr: JwsAccessor[ImmutAnyOrigin], ro: Int, b: Span[UInt8, ImmutAnyOrigin]) raises:
+    def noop(hdr: JwsAccessor[ImmAnyOrigin], ro: Int, b: Span[UInt8, ImmAnyOrigin]) raises {}:
         pass
 
     # 1) full verify
@@ -399,10 +395,10 @@ def profile() raises:
 
     # 4) decode + lazy reads — everything verify does EXCEPT the HMAC (no-op gate)
     for _ in range(n // 10):
-        var c = read_claims_root_with_header[noop](Span(tok)); sink += UInt64(c.expires_at())
+        var c = read_claims_root_with_header(Span(tok), noop); sink += UInt64(c.expires_at())
     var t3 = perf_counter_ns()
     for _ in range(n):
-        var c = read_claims_root_with_header[noop](Span(tok))
+        var c = read_claims_root_with_header(Span(tok), noop)
         sink += UInt64(c.expires_at())
         var aud = c.audience()
         if aud:
@@ -412,7 +408,7 @@ def profile() raises:
 
     # 5) lazy reads only — decode the accessor ONCE, then read fields repeatedly (isolates
     #    the field reads; decode+header-restore = t_decode - t_lazy).
-    var cc = read_claims_root_with_header[noop](Span(tok))
+    var cc = read_claims_root_with_header(Span(tok), noop)
     for _ in range(n // 10):
         sink += UInt64(cc.expires_at())
     var t4 = perf_counter_ns()
@@ -433,7 +429,7 @@ def profile() raises:
     var t_build = Int(perf_counter_ns() - t5) // n
 
     # bare build: Claims scalars/strings/scopes only (custom=None) — isolates the recursive
-    # JSON tree (_Box heap boxes + Lists) cost = t_build - t_bare.
+    # JSON tree (a union of Lists) cost = t_build - t_bare.
     for _ in range(n // 10):
         var _b = DirectClaims(Optional[String](String("user-42")), Optional[String](String("https://issuer.dagr.one")), Optional[String](String("dagr-api")), NOW, EXP, Optional[List[String]]([String("read:profile"), String("write:posts")]), None); sink += UInt64(_b.expires_at)
     var t5b = perf_counter_ns()
@@ -462,7 +458,7 @@ def profile() raises:
     print("PROFILE mojo mint total=" + String(t_mint) + "ns  =  build_tree=" + String(t_build)
           + "ns + serialize+hmac=" + String(t_mint - t_build) + "ns  (hmac≈" + String(t_hmac) + "ns)")
     print("        build_tree " + String(t_build) + "ns  =  Claims scalars/strings/scopes="
-          + String(t_bare) + "ns + custom JSON tree (_Box+Lists)=" + String(t_build - t_bare) + "ns")
+          + String(t_bare) + "ns + custom JSON tree (union+Lists)=" + String(t_build - t_bare) + "ns")
     print("PROFILE mojo verify total=" + String(t_full) + "ns  =  decode+lazy=" + String(t_decode)
           + "ns + hmac=" + String(t_hmac) + "ns + residual(sig-compare/call)="
           + String(t_full - t_decode - t_hmac) + "ns")

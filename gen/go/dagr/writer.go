@@ -1117,7 +1117,14 @@ func (b *Builder) StoreUnionArray(count int, applied []Opt[UnionArrElem], bp int
 			if a.Ok {
 				tid = a.V.Tid
 			}
-			b.StoreU8(uint8(tid))
+			switch bp { // 1, 2 or 4 bytes per type id, by capacity
+			case 8:
+				b.StoreU8(uint8(tid))
+			case 16:
+				b.StoreU16(uint16(tid))
+			default:
+				b.StoreU32(uint32(tid))
+			}
 		}
 	}
 	return b.StoreLEB(uint64(count)<<2 | uint64(wc))

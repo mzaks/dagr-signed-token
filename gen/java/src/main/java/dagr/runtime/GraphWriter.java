@@ -413,7 +413,7 @@ public final class GraphWriter {
   /**
    * A union ARRAY {@code [LEB (count << 2) | wc][type ids][nil bitset?][count slots]} over the elements
    * (their content already stored): ids, kinds, values (a bit pattern, or the offset of content / a node)
-   * and presence. {@code bitsPer}: a type id's width (1, 2, 4, or 8: a byte each). Its offset.
+   * and presence. {@code bitsPer}: a type id's width (1, 2, 4, 8, 16 or 32, by the union's capacity). Its offset.
    */
   public long storeUnionArray(long[] ids, int[] kinds, long[] vals, boolean[] present, int bitsPer, boolean opt) {
     final int n = ids.length;
@@ -424,7 +424,7 @@ public final class GraphWriter {
     }
     final int es = 1 << wc;
     final int nb = opt ? (n + 7) / 8 : 0;
-    final int tb = bitsPer < 8 ? (n * bitsPer + 7) / 8 : n;
+    final int tb = bitsPer < 8 ? (n * bitsPer + 7) / 8 : n * (bitsPer / 8);
     final long total = (long) n * es + nb + tb;
     if (total != 0) {
       final long p = b.claim(total);
@@ -443,7 +443,7 @@ public final class GraphWriter {
             final long at = types + i / per;
             b.put(at, b.get(at) | (int) ((ids[i] & mask) << ((i % per) * bitsPer)));
           } else {
-            b.put(types + i, (int) ids[i]);
+            Writer.putLe(b, types + (long) i * (bitsPer / 8), ids[i], bitsPer / 8);
           }
         }
       }

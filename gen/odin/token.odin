@@ -98,7 +98,7 @@ json_packed_arr_get :: proc(v: Json_PackedArrayView, i: int) -> Maybe(Json_Packe
 		pp += dr.packed_union_payload_bytes(v.buf, pp, int(hh) & 7)
 	}
 	hi, _ := dr.read_leb(v.buf, hj)
-	return Json_PackedView{buf = v.buf, vp = pp, tag = u8((hi >> 3) & 0xFF), code = u8(hi & 7)}
+	return Json_PackedView{buf = v.buf, vp = pp, tag = dr.union_type_id(u64(hi >> 3)), code = u8(hi & 7)}
 }
 
 Json_PackedArrayIter :: struct { v: Json_PackedArrayView, i: int, hj: int, pp: int }
@@ -122,7 +122,7 @@ json_packed_arr_next :: proc(it: ^Json_PackedArrayIter) -> (Maybe(Json_PackedVie
 	hi, b := dr.read_leb(it.v.buf, it.hj)
 	it.hj += b
 	code := int(hi) & 7
-	view := Json_PackedView{buf = it.v.buf, vp = it.pp, tag = u8((hi >> 3) & 0xFF), code = u8(code)}
+	view := Json_PackedView{buf = it.v.buf, vp = it.pp, tag = dr.union_type_id(u64(hi >> 3)), code = u8(code)}
 	it.pp += dr.packed_union_payload_bytes(it.v.buf, it.pp, code)
 	return view, true
 }
@@ -394,7 +394,7 @@ apply_union_packed_json :: proc(b: ^dr.Builder, uv: Json_Value) -> u64 {
 		_pa4 := uv.object.?
 		_pcb4 := b.cursor
 		for _k4 := len(_pa4) - 1; _k4 >= 0; _k4 -= 1 {
-			_ = store_json_member(b, _pa4[_k4])
+			_ = store_json_member(b, _pa4[_k4], true)
 		}
 		_ = dr.store_leb(b, u64(len(_pa4)))
 		_ = dr.store_leb(b, u64(b.cursor - _pcb4))
@@ -458,8 +458,8 @@ restore_claims :: proc(acc: Claims_Accessor) -> Claims_Value {
 	if uvw6, ok6 := claims_custom(acc).?; ok6 { v.custom = restore_union_json_pk(uvw6) }
 	return v
 }
-store_claims :: proc(b: ^dr.Builder, v: Claims_Value) -> int {
-	if v._src > 0 { if _o, _ok := b.node_lookup[v._src]; _ok { return _o } }
+store_claims :: proc(b: ^dr.Builder, v: Claims_Value, inlined := false) -> int {
+	if !inlined && v._src > 0 { if _o, _ok := b.node_lookup[v._src]; _ok { return _o } }
 	_before := b.cursor
 	_rawbits: u64 = 0
 	_pr0 := false
@@ -523,8 +523,8 @@ restore_json_member :: proc(acc: JsonMember_Accessor) -> JsonMember_Value {
 	if uvw1, ok1 := json_member_value(acc).?; ok1 { v.value = restore_union_json_pk(uvw1) }
 	return v
 }
-store_json_member :: proc(b: ^dr.Builder, v: JsonMember_Value) -> int {
-	if v._src > 0 { if _o, _ok := b.node_lookup[v._src]; _ok { return _o } }
+store_json_member :: proc(b: ^dr.Builder, v: JsonMember_Value, inlined := false) -> int {
+	if !inlined && v._src > 0 { if _o, _ok := b.node_lookup[v._src]; _ok { return _o } }
 	_before := b.cursor
 	_rawbits: u64 = 0
 	_pr1 := false

@@ -246,7 +246,7 @@ func (v JSONPackedArrayView) At(i int) (JSONPackedView, bool) {
 		pp += dagr.PackedUnionPayloadBytes(v.buf, pp, int(hh)&7)
 	}
 	hi, _ := dagr.ReadLEB(v.buf, hj)
-	return JSONPackedView{buf: v.buf, vp: pp, tag: uint8((hi >> 3) & 0xFF), code: uint8(hi & 7)}, true
+	return JSONPackedView{buf: v.buf, vp: pp, tag: dagr.UnionTypeID(hi >> 3), code: uint8(hi & 7)}, true
 }
 
 type JSONPackedArrayIter struct {
@@ -290,7 +290,7 @@ func (it *JSONPackedArrayIter) Next() (JSONPackedView, bool, bool) {
 	}
 	hh, b := dagr.ReadLEB(it.v.buf, it.hj)
 	it.hj += b
-	e := JSONPackedView{buf: it.v.buf, vp: it.pp, tag: uint8((hh >> 3) & 0xFF), code: uint8(hh & 7)}
+	e := JSONPackedView{buf: it.v.buf, vp: it.pp, tag: dagr.UnionTypeID(hh >> 3), code: uint8(hh & 7)}
 	it.pp += dagr.PackedUnionPayloadBytes(it.v.buf, it.pp, int(hh)&7)
 	return e, true, true
 }

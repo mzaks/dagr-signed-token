@@ -2358,7 +2358,7 @@ def _check_reserved_names(node_types: list, header=None, go_types=None, cpp: boo
     """
     from dagr.reserved_names import (reserved_name_collisions, rust_variant_collisions,
                                      go_name_collisions, cpp_name_collisions, java_name_collisions,
-                                     typescript_name_collisions)
+                                     typescript_name_collisions, mojo_name_collisions)
     type_names = [nt.name for nt in node_types]
     field_names = []
     for nt in node_types:
@@ -2375,6 +2375,7 @@ def _check_reserved_names(node_types: list, header=None, go_types=None, cpp: boo
         msgs += java_name_collisions(node_types if go_types is None else go_types,
                                      header if isinstance(header, Node) else None)
         msgs += typescript_name_collisions(node_types if go_types is None else go_types)
+    msgs += mojo_name_collisions(node_types)
     if msgs:
         raise ReservedNameCollision(msgs)
 
@@ -2690,7 +2691,8 @@ class DataSink:
         _rv = rust_variant_collisions(list(node_types) + self.meta_types,
                                       record_types=list(node_types) + self.meta_types)
         _rv += go_name_collisions(list(node_types) + self.meta_types)
-        from dagr.reserved_names import cpp_name_collisions
+        from dagr.reserved_names import cpp_name_collisions, mojo_name_collisions
+        _rv += mojo_name_collisions(list(node_types) + self.meta_types)
         _rv += cpp_name_collisions(list(node_types) + self.meta_types,
                                    header if isinstance(header, Node) else None)
         if _rv:
